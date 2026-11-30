@@ -95,12 +95,22 @@ it into tokens, or the database failed while finding the account.
 4. `400` or `200` but still `failed`: the secret is fine, so the database
    lookup or session creation failed. Read
    `docker logs --since 5m clims-prod-backend-1` around the attempt.
+5. With `PORTAL_ORIGIN` set, `failed` also means the portal's access check
+   could not answer: the portal is unreachable from the CLIMS server, timed out,
+   or returned 5xx (a portal without its platform API credentials returns 503).
+   Check `curl -s -o /dev/null -w '%{http_code}' "$PORTAL_ORIGIN/api/v1/platform/readiness"`
+   from the server; any HTTP status means it is reachable. Leave `PORTAL_ORIGIN`
+   empty to fall back to the ID token's role alone while the portal is fixed.
 
 ## 4. `sso_error=denied`
 
 The token exchange worked, but the ID token does not grant CLIMS access, the
 token was issued to another client, or the user's access was revoked through
-identity sync after the token was issued.
+identity sync after the token was issued. With `PORTAL_ORIGIN` set, it can also
+be the portal refusing the person now: CLIMS is suspended or disabled in the
+portal, the person no longer holds `clims_access` there, or their access token
+lacks the `identity:read` scope or the `moh-platform-api` audience (see
+[Checking current access with the portal](sso-and-identity-sync.md#checking-current-access-with-the-portal-optional)).
 
 1. Check the token with [Evaluate](#what-does-keycloak-put-in-the-id-token).
 2. No `clims_roles` claim at all: the mapper is missing. Clients → `clims` →

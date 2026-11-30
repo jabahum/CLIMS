@@ -53,6 +53,7 @@ services:
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       OIDC_PUBLIC_ORIGIN: ${OIDC_PUBLIC_ORIGIN:-}
+      PORTAL_ORIGIN: ${PORTAL_ORIGIN:-}
       IDENTITY_SYNC_CLIENT_ID: ${IDENTITY_SYNC_CLIENT_ID:-}
       APP_ENV: ${APP_ENV:-production}
       # Addresses allowed to report the client IP; empty trusts the private container network.
