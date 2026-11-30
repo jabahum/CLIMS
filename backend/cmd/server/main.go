@@ -32,6 +32,7 @@ import (
 	"github.com/gofiber/fiber/v3/middleware/recover"
 	"github.com/gofiber/fiber/v3/middleware/requestid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	platform "github.com/mohuganda/moh-sso-dashboard/backend/core/platform/client"
 )
 
 // Version variables injected at build time via -ldflags
@@ -120,7 +121,21 @@ func main() {
 		if err != nil {
 			log.Fatalf("CLIMS portal sign-in configuration: %v", err)
 		}
+		if cfg.PortalOrigin != "" {
+			// Only Access is used, with the person's own token, so no machine credentials are needed.
+			portal, err := platform.New(platform.Config{
+				PortalURL: cfg.PortalOrigin, Timeout: 5 * time.Second, MaxAttempts: 2,
+				UserAgent: "clims-backend/" + Version,
+			})
+			if err != nil {
+				log.Fatalf("CLIMS portal access check configuration (PORTAL_ORIGIN): %v", err)
+			}
+			sso.UsePortalAccess(portal)
+			log.Printf("Portal sign-in also checks current access with the portal at %s", cfg.PortalOrigin)
+		}
 		sso.Register(app)
+	} else if cfg.PortalOrigin != "" {
+		log.Fatalf("PORTAL_ORIGIN needs portal sign-in: set OIDC_CLIENT_ID and the other OIDC_* settings")
 	}
 	userService := users.NewService(userRepo)
 	roleRepo := rbac.NewRepository(dbPool, auditor)

@@ -15,6 +15,7 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5"
+	platform "github.com/mohuganda/moh-sso-dashboard/backend/core/platform/client"
 	"golang.org/x/oauth2"
 
 	"clims-backend/internal/features/users"
@@ -55,6 +56,48 @@ type SSO struct {
 	jwtSecret      string
 	issuer, origin string
 	secure         bool
+	// portal, when set, is asked at sign-in whether the person may use CLIMS right now.
+	portal portalAccess
+}
+
+// portalAccess is the platform client's access check: the portal's current decision for a signed-in
+// person, made with their own access token.
+type portalAccess interface {
+	Access(ctx context.Context, userToken, clientID string) (platform.UserAccess, error)
+}
+
+// platformScope is the scope the portal's access check needs in the person's access token. The
+// Keycloak client must offer it (as a default or optional client scope) with the platform audience.
+const platformScope = "identity:read"
+
+// UsePortalAccess makes sign-in also check the portal's current decision. The ID token's role says
+// what the person held when Keycloak signed them in; the portal knows whether CLIMS or their access
+// has since been suspended or removed, so it is asked as well, and sign-in fails closed when the
+// portal cannot answer.
+func (s *SSO) UsePortalAccess(portal portalAccess) {
+	s.portal = portal
+	if !slices.Contains(s.oauth.Scopes, platformScope) {
+		s.oauth.Scopes = append(s.oauth.Scopes, platformScope)
+	}
+}
+
+// checkPortalAccess returns the refusal reason for a sign-in the portal does not allow, or "" when
+// it does. A portal refusal is "denied"; an outage or unexpected answer is "failed", never a pass.
+func (s *SSO) checkPortalAccess(ctx context.Context, accessToken, subject string) string {
+	if s.portal == nil {
+		return ""
+	}
+	access, err := s.portal.Access(ctx, accessToken, s.oauth.ClientID)
+	switch {
+	case errors.Is(err, platform.ErrForbidden), errors.Is(err, platform.ErrUnauthorized):
+		return "denied"
+	case err != nil:
+		return "failed"
+	}
+	if access.Subject != subject || !slices.Contains(access.Roles, accessRole) {
+		return "denied"
+	}
+	return ""
 }
 
 func NewSSO(ctx context.Context, issuer, clientID, secret, publicOrigin, jwtSecret string, accounts ssoAccounts) (*SSO, error) {
@@ -151,6 +194,9 @@ func (s *SSO) callback(c fiber.Ctx) error {
 		(len(id.Audience) > 1 && claims.AuthorizedParty != s.oauth.ClientID) ||
 		!slices.Contains(claims.Roles, accessRole) {
 		return s.fail(c, "denied")
+	}
+	if reason := s.checkPortalAccess(ctx, token.AccessToken, id.Subject); reason != "" {
+		return s.fail(c, reason)
 	}
 	// Only the link the reconciler recorded opens an account; email is never a fallback.
 	user, err := s.accounts.FindByOIDCIdentity(ctx, s.issuer, id.Subject)

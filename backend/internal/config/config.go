@@ -25,6 +25,10 @@ type Config struct {
 	OIDCClientID     string `mapstructure:"OIDC_CLIENT_ID"`
 	OIDCClientSecret string `mapstructure:"OIDC_CLIENT_SECRET"`
 	OIDCPublicOrigin string `mapstructure:"OIDC_PUBLIC_ORIGIN"`
+	// PortalOrigin is PORTAL_ORIGIN: the portal's origin (scheme and host, no path), for example
+	// https://portals.health.go.ug. When set, portal sign-in also asks the portal's platform API
+	// whether the person may use CLIMS right now. Leave empty to rely on the ID token's role alone.
+	PortalOrigin string `mapstructure:"PORTAL_ORIGIN"`
 	// The dashboard's reconciler client. Leave empty to turn identity sync off.
 	IdentitySyncClientID string `mapstructure:"IDENTITY_SYNC_CLIENT_ID"`
 	// "1" adds the identity-sync session probe for the conformance suite. It needs APP_ENV development
@@ -51,7 +55,7 @@ func LoadConfig() (cfg Config, err error) {
 	v.SetDefault("DB_SSLMODE", "disable")
 	// Binding includes environment-only keys in Unmarshal.
 	for _, key := range []string{"APP_ENV", "PORT", "DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD", "DB_NAME", "DB_SSLMODE", "JWT_SECRET",
-		"TRUSTED_PROXIES", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_PUBLIC_ORIGIN", "IDENTITY_SYNC_CLIENT_ID", "IDENTITY_SYNC_TEST_PROBE",
+		"TRUSTED_PROXIES", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_PUBLIC_ORIGIN", "PORTAL_ORIGIN", "IDENTITY_SYNC_CLIENT_ID", "IDENTITY_SYNC_TEST_PROBE",
 		"FIREBASE_CREDENTIALS_JSON", "FIREBASE_CREDENTIALS_FILE"} {
 		if err := v.BindEnv(key); err != nil {
 			return cfg, err
