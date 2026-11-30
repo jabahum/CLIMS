@@ -140,6 +140,49 @@ on. Setting `OIDC_CLIENT_ID` adds the portal routes; it doesn't remove anything.
 A session from either path belongs to the same CLIMS account, with the same
 roles and facility assignment, and `POST /sessions/revoke` ends both kinds.
 
+### Checking current access with the portal (optional)
+
+By default, portal sign-in trusts the `clims_access` role in the ID token, which
+says what the person held when Keycloak signed them in. With `PORTAL_ORIGIN`
+set, the callback also asks the portal, through its platform API, whether the
+person may use CLIMS right now. Suspending CLIMS in the portal, or removing
+someone's access there, then stops their next sign-in straight away.
+
+CLIMS uses the portal's Go platform client
+(`github.com/mohuganda/moh-sso-dashboard/backend/core/platform/client`, pinned in
+`backend/go.mod` to the portal's `backend/v1.12.0` release commit). It calls
+`GET /api/v1/platform/applications/clims/access` with the person's own access
+token, so CLIMS needs no machine client or secret for this.
+
+To turn it on:
+
+1. **Portal:** the platform API must be configured (`PLATFORM_AUTH_CLIENT_ID`,
+   `PLATFORM_AUTH_CLIENT_SECRET` and `PLATFORM_AUTH_AUDIENCE`, default
+   `moh-platform-api`); without it every check fails and so does portal sign-in.
+   See the dashboard's `docs/integrations/platform-api.md`.
+2. **Keycloak, `clims` client:**
+   - attach the `identity:read` client scope as an optional scope. From the
+     dashboard repository:
+     `python3 infra/scripts/reconcile-platform-scopes.py --client clims --scopes identity:read --apply`;
+   - add an **Audience** mapper (Clients → `clims` → Client scopes →
+     `clims-dedicated` → Add mapper → By configuration → Audience) with
+     Included custom audience `moh-platform-api` and **Add to access token** on.
+     CLIMS asks for `identity:read` when it starts a sign-in.
+3. **CLIMS:** set `PORTAL_ORIGIN` to the portal's origin, scheme and host only,
+   for example `https://portals.health.go.ug`. The startup log confirms the
+   check is on. CLIMS refuses to start with `PORTAL_ORIGIN` but no `OIDC_*`
+   settings.
+
+| Portal answer                                                    | Sign-in result                |
+| ---------------------------------------------------------------- | ----------------------------- |
+| Same subject, `clims_access` among the roles                     | Continues to the account link |
+| 401 or 403 (suspended, unassigned, token missing scope/audience) | Refused: `denied`             |
+| Another subject, or no `clims_access` role                       | Refused: `denied`             |
+| Unreachable, timeout or 5xx                                      | Refused: `failed`             |
+
+The check fails closed: when the portal can't answer, portal sign-in is refused
+rather than allowed. Password sign-in and existing sessions are not affected.
+
 ## 6. For the dashboard team
 
 The dashboard repository documents its side in
