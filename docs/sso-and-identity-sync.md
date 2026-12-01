@@ -160,14 +160,24 @@ To turn it on:
    `PLATFORM_AUTH_CLIENT_SECRET` and `PLATFORM_AUTH_AUDIENCE`, default
    `moh-platform-api`); without it every check fails and so does portal sign-in.
    See the dashboard's `docs/integrations/platform-api.md`.
-2. **Keycloak, `clims` client:**
-   - attach the `identity:read` client scope as an optional scope. From the
-     dashboard repository:
-     `python3 infra/scripts/reconcile-platform-scopes.py --client clims --scopes identity:read --apply`;
-   - add an **Audience** mapper (Clients → `clims` → Client scopes →
-     `clims-dedicated` → Add mapper → By configuration → Audience) with
-     Included custom audience `moh-platform-api` and **Add to access token** on.
-     CLIMS asks for `identity:read` when it starts a sign-in.
+2. **Keycloak, `clims` client** (Clients → `clims` → Client scopes):
+   - **Add client scope** → `identity:read` → **Optional**. Run the dashboard's
+     `infra/scripts/reconcile-platform-scopes.py --apply` first if the realm
+     doesn't have the scope yet. CLIMS asks for `identity:read` when it starts a
+     sign-in.
+   - **Add client scope** → `roles` → **Default**, so the access token carries
+     `resource_access.clims.roles`; without it the portal answers 403.
+   - **Add client scope** → `basic` → **Default**, so introspection includes
+     `sub`; without it the portal answers 401. Realms imported before Keycloak 25
+     have no `basic` scope: create it with a **Subject (sub)** mapper, Add to
+     access token and Add to token introspection on.
+   - Add an **Audience** mapper (`clims-dedicated` → Add mapper → By
+     configuration → Audience) with Included custom audience `moh-platform-api`
+     and **Add to access token** on.
+
+   The dashboard's `infra/scripts/local-platform-api.py` makes these changes
+   in a local dev realm.
+
 3. **CLIMS:** set `PORTAL_ORIGIN` to the portal's origin, scheme and host only,
    for example `https://portals.health.go.ug`. The startup log confirms the
    check is on. CLIMS refuses to start with `PORTAL_ORIGIN` but no `OIDC_*`
