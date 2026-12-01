@@ -10,8 +10,8 @@ Notable changes to CLIMS. The format follows [Keep a Changelog](https://keepacha
   callback also asks the portal's platform API, through the portal's Go platform client, whether the
   person may use CLIMS right now, with their own access token. A suspended application, removed
   `clims_access` or another subject refuses the sign-in as `denied`; an unreachable portal refuses it
-  as `failed`. Off by default; needs the `identity:read` scope and `moh-platform-api` audience on the
-  `clims` Keycloak client. See [SSO and identity sync](sso-and-identity-sync.md#checking-current-access-with-the-portal-optional).
+  as `failed`. Off by default; needs the `identity:read`, `roles` and `basic` scopes and the
+  `moh-platform-api` audience on the `clims` Keycloak client. See [SSO and identity sync](sso-and-identity-sync.md#checking-current-access-with-the-portal-optional).
 - **Consumption report.** `GET /api/v1/reports/consumption` and `/records` read consumption from demand
   and supply: how often hotspots send stockout requests and what the district delivers and the hotspot
   acknowledges against them, and how often districts order from NMS and JMS and what reaches them, by
