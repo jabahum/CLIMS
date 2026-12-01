@@ -109,7 +109,7 @@ token was issued to another client, or the user's access was revoked through
 identity sync after the token was issued. With `PORTAL_ORIGIN` set, it can also
 be the portal refusing the person now: CLIMS is suspended or disabled in the
 portal, the person no longer holds `clims_access` there, or their access token
-lacks the `identity:read` scope or the `moh-platform-api` audience (see
+lacks the `identity:read` scope, the `moh-platform-api` audience, the `roles` scope (no application roles in the token: 403) or the `basic` scope (no `sub` in introspection: 401) (see
 [Checking current access with the portal](sso-and-identity-sync.md#checking-current-access-with-the-portal-optional)).
 
 1. Check the token with [Evaluate](#what-does-keycloak-put-in-the-id-token).
