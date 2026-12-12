@@ -140,6 +140,14 @@ on. Setting `OIDC_CLIENT_ID` adds the portal routes; it doesn't remove anything.
 A session from either path belongs to the same CLIMS account, with the same
 roles and facility assignment, and `POST /sessions/revoke` ends both kinds.
 
+Signing out of the portal also ends the CLIMS sessions started from that portal
+session, when the `clims` client has back-channel logout set up. That needs
+**Clients → `clims` → Logout settings → Backchannel logout URL**
+`<OIDC_PUBLIC_ORIGIN>/api/v1/auth/sso/backchannel-logout`, with "Backchannel
+logout session required" on. The runbook,
+[infra/sso/README.md](../infra/sso/README.md#back-channel-logout-signing-out-of-the-portal-ends-clims),
+covers what CLIMS checks and how sessions are matched.
+
 ### Checking current access with the portal (optional)
 
 By default, portal sign-in trusts the `clims_access` role in the ID token, which
@@ -246,6 +254,7 @@ For step-by-step diagnosis in production, and for creating or rebuilding the
 | --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | CLIMS exits with "configure OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET and OIDC_PUBLIC_ORIGIN" | One of them empty while `OIDC_CLIENT_ID` is set, or `OIDC_PUBLIC_ORIGIN` has a path or trailing slash, or a URL uses HTTP outside loopback                  |
 | CLIMS refuses to start with `IDENTITY_SYNC_TEST_PROBE`                                              | It is set while `APP_ENV` is unset or `production`, has a value other than `1`, or `IDENTITY_SYNC_CLIENT_ID` is empty                                       |
+| Signing out of the portal leaves CLIMS signed in                                                    | No Backchannel logout URL on `clims`, Keycloak can't reach it, or (400) wrong `OIDC_ISSUER` or clocks over a minute apart                                   |
 | Keycloak shows "Invalid redirect uri"                                                               | The `clims` redirect URI doesn't exactly match `<OIDC_PUBLIC_ORIGIN>/api/v1/auth/sso/callback`                                                              |
 | Sign-in page shows `sso_error=denied`                                                               | No `clims_access`, token issued to another client, or access removed (revoke) after the token was issued                                                    |
 | `sso_error=unavailable`                                                                             | Identity not linked, or the linked account is disabled or has no role                                                                                       |

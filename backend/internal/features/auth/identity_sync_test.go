@@ -240,7 +240,7 @@ func (f *fakeAccounts) FindByOIDCIdentity(_ context.Context, _, subject string) 
 
 // CreateOIDCSession models the repository: the linked account must be eligible, and a token issued at
 // or before the account's last revoke is refused.
-func (f *fakeAccounts) CreateOIDCSession(_ context.Context, _, subject string, issuedAt *time.Time, _, _ string) (users.IssuedSession, error) {
+func (f *fakeAccounts) CreateOIDCSession(_ context.Context, _, subject string, issuedAt *time.Time, _, _, _ string) (users.IssuedSession, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	userID, ok := f.links[subject]

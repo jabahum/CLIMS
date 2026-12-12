@@ -109,6 +109,11 @@ func (r *Repository) LinkOIDCIdentity(ctx context.Context, id uuid.UUID, issuer,
 // so a portal sign-in that straddles the revoke cannot leave a live session: either its session
 // exists before the revoke and is ended here, or it sees the revocation and is refused.
 func (r *Repository) RevokeOIDCSessions(ctx context.Context, issuer, subject string) (int64, error) {
+	return r.revokeOIDCSessions(ctx, issuer, subject, "identity_sync")
+}
+
+// revokeOIDCSessions is RevokeOIDCSessions with the audit entry's source.
+func (r *Repository) revokeOIDCSessions(ctx context.Context, issuer, subject, source string) (int64, error) {
 	var ended int64
 	err := pgx.BeginTxFunc(ctx, r.DB, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		// clock_timestamp() is read after the row lock is held, not when the transaction began.
@@ -133,7 +138,7 @@ func (r *Repository) RevokeOIDCSessions(ctx context.Context, issuer, subject str
 		// Recorded like an administrator's "sign out everywhere", so the account's history shows it.
 		return r.audit.Record(ctx, tx, audit.Entry{Action: "user.sessions_revoked",
 			Target: &audit.Subject{Type: "user", ID: userID},
-			Details: map[string]any{"source": "identity_sync", "sessions_revoked": ended,
+			Details: map[string]any{"source": source, "sessions_revoked": ended,
 				"issuer": issuer, "subject": subject}})
 	})
 	return ended, err
@@ -143,12 +148,13 @@ func (r *Repository) RevokeOIDCSessions(ctx context.Context, issuer, subject str
 // portal callback does after a verified sign-in. issuedAt is the ID token's iat. When the account's
 // sessions were revoked at or after issuedAt it returns ErrSignInRevoked and creates nothing. A nil
 // issuedAt means now, for the identity-sync test probe, which has no ID token. A missing link or an
-// ineligible account returns ErrIdentityAccountIneligible.
+// ineligible account returns ErrIdentityAccountIneligible. oidcSessionID is the ID token's sid, the
+// Keycloak session a back-channel logout names; empty for the probe.
 //
 // The check and the insert run under the account's row lock, the lock RevokeOIDCSessions takes, so
 // they cannot interleave with a revoke. The comparison relies on Keycloak's and PostgreSQL's clocks
 // agreeing (NTP); iat has whole seconds, which errs towards refusing.
-func (r *Repository) CreateOIDCSession(ctx context.Context, issuer, subject string, issuedAt *time.Time, userAgent, ip string) (IssuedSession, error) {
+func (r *Repository) CreateOIDCSession(ctx context.Context, issuer, subject string, issuedAt *time.Time, userAgent, ip, oidcSessionID string) (IssuedSession, error) {
 	token, hash, err := newRefreshToken()
 	if err != nil {
 		return IssuedSession{}, err
@@ -169,10 +175,70 @@ func (r *Repository) CreateOIDCSession(ctx context.Context, issuer, subject stri
 		case revoked:
 			return ErrSignInRevoked
 		}
-		return r.insertSession(ctx, tx, &issued, hash, userAgent, ip)
+		if err := r.insertSession(ctx, tx, &issued, hash, userAgent, ip); err != nil {
+			return err
+		}
+		if oidcSessionID == "" {
+			return nil
+		}
+		_, err = tx.Exec(ctx, `UPDATE user_sessions SET oidc_sid = $2 WHERE id = $1`, issued.ID, oidcSessionID)
+		return err
 	})
 	if err != nil {
 		return IssuedSession{}, err
 	}
 	return issued, nil
+}
+
+// RevokeBackchannelLogout ends the sessions an OpenID back-channel logout from Keycloak names, and
+// reports how many ended. With a Keycloak session id it ends the live sessions started from that
+// Keycloak session (only the linked account's when subject is given). With only a subject it ends
+// every session of the linked account, as RevokeOIDCSessions does. Unknown ids and unlinked
+// subjects end nothing and are not an error. Each affected account gets a user.sessions_revoked
+// audit entry with source backchannel_logout.
+func (r *Repository) RevokeBackchannelLogout(ctx context.Context, issuer, subject, oidcSessionID string) (int64, error) {
+	if oidcSessionID == "" {
+		if subject == "" {
+			return 0, errors.New("back-channel logout needs a subject or a session id")
+		}
+		return r.revokeOIDCSessions(ctx, issuer, subject, "backchannel_logout")
+	}
+	var ended int64
+	err := pgx.BeginTxFunc(ctx, r.DB, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP
+			WHERE oidc_sid = $3 AND revoked_at IS NULL
+			  AND ($2 = '' OR user_id = (SELECT user_id FROM user_oidc_identities WHERE issuer = $1 AND subject = $2))
+			RETURNING user_id::text, id::text`, issuer, subject, oidcSessionID)
+		if err != nil {
+			return err
+		}
+		byUser := map[string][]audit.Subject{}
+		var order []string
+		for rows.Next() {
+			var userID, sessionID string
+			if err := rows.Scan(&userID, &sessionID); err != nil {
+				rows.Close()
+				return err
+			}
+			if _, seen := byUser[userID]; !seen {
+				order = append(order, userID)
+			}
+			byUser[userID] = append(byUser[userID], audit.Subject{Type: "session", ID: sessionID})
+			ended++
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, userID := range order {
+			if err := r.audit.Record(ctx, tx, audit.Entry{Action: "user.sessions_revoked",
+				Target: &audit.Subject{Type: "user", ID: userID}, Related: byUser[userID],
+				Details: map[string]any{"source": "backchannel_logout", "sessions_revoked": len(byUser[userID]),
+					"issuer": issuer, "subject": subject}}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return ended, err
 }

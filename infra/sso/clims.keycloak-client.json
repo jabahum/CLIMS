@@ -15,8 +15,12 @@
   "webOrigins": [],
   "defaultClientScopes": [],
   "optionalClientScopes": ["offline_access"],
+  "frontchannelLogout": false,
   "attributes": {
     "pkce.code.challenge.method": "S256",
+    "backchannel.logout.url": "https://clims.example.org/api/v1/auth/sso/backchannel-logout",
+    "backchannel.logout.session.required": "true",
+    "backchannel.logout.revoke.offline.tokens": "false",
     "portal.system": "true",
     "portal.accessRoles": "clims_access",
     "ui.systemType": "external",
