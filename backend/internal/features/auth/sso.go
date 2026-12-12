@@ -39,7 +39,7 @@ const (
 
 type ssoAccounts interface {
 	FindByOIDCIdentity(context.Context, string, string) (*users.User, error)
-	CreateOIDCSession(ctx context.Context, issuer, subject string, issuedAt *time.Time, userAgent, ip string) (users.IssuedSession, error)
+	CreateOIDCSession(ctx context.Context, issuer, subject string, issuedAt *time.Time, userAgent, ip, oidcSessionID string) (users.IssuedSession, error)
 	RefreshSession(ctx context.Context, refreshToken, userAgent, ip string) (users.IssuedSession, error)
 	GetUserByID(context.Context, string) (*users.User, error)
 }
@@ -50,9 +50,13 @@ type ssoAccounts interface {
 // HttpOnly cookie that only the exchange endpoint receives. The SPA then calls the exchange, which
 // rotates that refresh token, so the handoff works once and no token appears in a URL.
 type SSO struct {
-	oauth          oauth2.Config
-	verifier       *oidc.IDTokenVerifier
-	accounts       ssoAccounts
+	oauth    oauth2.Config
+	verifier *oidc.IDTokenVerifier
+	accounts ssoAccounts
+	// logoutVerifier, backchannel and logoutJTIs serve OpenID back-channel logout (sso_backchannel.go).
+	logoutVerifier *oidc.IDTokenVerifier
+	backchannel    backchannelAccounts
+	logoutJTIs     *jtiStore
 	jwtSecret      string
 	issuer, origin string
 	secure         bool
@@ -111,7 +115,12 @@ func NewSSO(ctx context.Context, issuer, clientID, secret, publicOrigin, jwtSecr
 	if err != nil {
 		return nil, fmt.Errorf("discover OIDC provider: %w", err)
 	}
+	backchannel, _ := accounts.(backchannelAccounts)
 	return &SSO{
+		backchannel: backchannel,
+		// A logout token need not carry exp; its iat is checked instead.
+		logoutVerifier: provider.Verifier(&oidc.Config{ClientID: clientID, SupportedSigningAlgs: []string{oidc.RS256}, SkipExpiryCheck: true}),
+		logoutJTIs:     newJTIStore(),
 		oauth: oauth2.Config{ClientID: clientID, ClientSecret: secret, Endpoint: provider.Endpoint(),
 			RedirectURL: publicOrigin + ssoPath + "/callback", Scopes: []string{oidc.ScopeOpenID}},
 		verifier: provider.Verifier(&oidc.Config{ClientID: clientID}),
@@ -137,6 +146,10 @@ func (s *SSO) Register(app *fiber.App) {
 	g.Get("/start", s.start)
 	g.Get("/callback", s.callback)
 	g.Post("/exchange", authRateLimit(true), s.exchange)
+	if s.backchannel != nil {
+		// Called by Keycloak itself, server to server: no Origin, no cookies.
+		g.Post("/backchannel-logout", s.backchannelLogout)
+	}
 }
 
 func (s *SSO) cookie(c fiber.Ctx, name, value, path string, maxAge int) {
@@ -188,6 +201,7 @@ func (s *SSO) callback(c fiber.Ctx) error {
 	var claims struct {
 		Roles           []string `json:"clims_roles"`
 		AuthorizedParty string   `json:"azp"`
+		SessionID       string   `json:"sid"`
 	}
 	if err := id.Claims(&claims); err != nil ||
 		(claims.AuthorizedParty != "" && claims.AuthorizedParty != s.oauth.ClientID) ||
@@ -212,7 +226,7 @@ func (s *SSO) callback(c fiber.Ctx) error {
 	// Re-checks the link and eligibility under the account lock, and refuses a token issued at or
 	// before the account's last identity-sync revoke, so a sign-in that straddles the revoke does not
 	// leave a live session.
-	session, err := s.accounts.CreateOIDCSession(ctx, s.issuer, id.Subject, &id.IssuedAt, c.Get(fiber.HeaderUserAgent), c.IP())
+	session, err := s.accounts.CreateOIDCSession(ctx, s.issuer, id.Subject, &id.IssuedAt, c.Get(fiber.HeaderUserAgent), c.IP(), claims.SessionID)
 	switch {
 	case errors.Is(err, users.ErrSignInRevoked):
 		return s.fail(c, "denied")

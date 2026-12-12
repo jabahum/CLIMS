@@ -84,6 +84,40 @@ When sign-in is refused, the callback redirects to
 
 Signing out of CLIMS ends the CLIMS session only; the Keycloak session stays.
 
+### Back-channel logout: signing out of the portal ends CLIMS
+
+When a Keycloak session ends, Keycloak tells CLIMS (OpenID Connect
+Back-Channel Logout). That happens when the person signs out of the portal, an
+administrator ends the session, or it times out. Keycloak POSTs a signed
+`logout_token` to `POST /api/v1/auth/sso/backchannel-logout`. CLIMS ends the
+sessions started from that Keycloak session: their access token stops working
+at the next request, and their refresh token can't be used. Password and mobile
+sign-ins, and portal sessions in other browsers, are left alone.
+
+In Keycloak, **Clients → `clims` → Settings → Logout settings**:
+
+| Setting                                    | Value                                                     |
+| ------------------------------------------ | --------------------------------------------------------- |
+| Backchannel logout URL                     | `<OIDC_PUBLIC_ORIGIN>/api/v1/auth/sso/backchannel-logout` |
+| Backchannel logout session required        | On                                                        |
+| Backchannel logout revoke offline sessions | Off                                                       |
+
+`clims.keycloak-client.json` already carries these settings. Keycloak must
+reach that URL from its own server. CLIMS needs no new environment setting.
+
+CLIMS checks:
+
+- that the token is signed by the realm, issued by `OIDC_ISSUER` for `OIDC_CLIENT_ID`, and issued within the last 5 minutes;
+- that it carries the back-channel logout event and a `jti`, and has no `nonce`;
+- that its `jti` hasn't been used before.
+
+It answers 200, 400 (`invalid_request`) or 500. It matches the token's `sid`
+against the Keycloak session id saved with each portal sign-in
+(`user_sessions.oidc_sid`, migration 000045). A token with only a `sub` ends all
+of the linked account's sessions, like `POST /sessions/revoke`. Each logout is
+audited as `user.sessions_revoked` with source `backchannel_logout`. Sessions
+started before migration 000045 have no saved `sid` and aren't matched.
+
 ## Identity sync (contract 1.1)
 
 With `IDENTITY_SYNC_CLIENT_ID` set, CLIMS serves the MoH identity-sync contract

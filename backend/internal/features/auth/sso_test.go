@@ -27,6 +27,7 @@ type ssoFixture struct {
 	user     *users.User
 	subject  string
 	sessions map[string]string // refresh token -> user ID; a refresh consumes the token
+	oidcSID  string            // the Keycloak session id of the last sign-in
 }
 
 func (f *ssoFixture) FindByOIDCIdentity(_ context.Context, _, subject string) (*users.User, error) {
@@ -36,10 +37,11 @@ func (f *ssoFixture) FindByOIDCIdentity(_ context.Context, _, subject string) (*
 	return f.user, nil
 }
 
-func (f *ssoFixture) CreateOIDCSession(_ context.Context, _, subject string, _ *time.Time, _, _ string) (users.IssuedSession, error) {
+func (f *ssoFixture) CreateOIDCSession(_ context.Context, _, subject string, _ *time.Time, _, _, oidcSID string) (users.IssuedSession, error) {
 	if subject != f.subject || !signInEligible(f.user) {
 		return users.IssuedSession{}, users.ErrIdentityAccountIneligible
 	}
+	f.oidcSID = oidcSID
 	userID := f.user.ID
 	token := newFlowValue()
 	f.sessions[token] = userID
@@ -93,7 +95,7 @@ func TestPortalSSO(t *testing.T) {
 		id := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
 			"iss": issuer, "sub": subject, "aud": "clims", "nonce": nonce,
 			"iat": time.Now().Unix(), "exp": time.Now().Add(time.Minute).Unix(),
-			"clims_roles": roles,
+			"clims_roles": roles, "sid": "kc-session-1",
 		})
 		id.Header["kid"] = "test-key"
 		raw, err := id.SignedString(key)
@@ -183,6 +185,9 @@ func TestPortalSSO(t *testing.T) {
 		res := signIn()
 		if loc := res.Header.Get("Location"); loc != origin+completePath {
 			t.Fatalf("redirected to %q", loc)
+		}
+		if fixture.oidcSID != "kc-session-1" {
+			t.Fatalf("session saved Keycloak sid %q, want kc-session-1", fixture.oidcSID)
 		}
 		handoff := findCookie(res, handoffCookie)
 		if !handoff.HttpOnly || !handoff.Secure || handoff.Path != ssoPath+"/exchange" || handoff.MaxAge != handoffLifetime {

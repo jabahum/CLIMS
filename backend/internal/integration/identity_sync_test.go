@@ -169,7 +169,7 @@ func TestIdentitySyncRepository(t *testing.T) {
 			AND target_id = $1 AND details->>'source' = 'identity_sync'`, account).Scan(&audited); err != nil || audited != 1 {
 			t.Fatalf("identity sync revokes audited: %d %v", audited, err)
 		}
-		if _, err := repo.CreateOIDCSession(ctx, issuer, subject, &issued, "ua", ""); !errors.Is(err, users.ErrSignInRevoked) {
+		if _, err := repo.CreateOIDCSession(ctx, issuer, subject, &issued, "ua", "", ""); !errors.Is(err, users.ErrSignInRevoked) {
 			t.Fatalf("sign-in with a token issued before the revoke: %v", err)
 		}
 		if n := live(); n != 0 {
@@ -189,7 +189,7 @@ func TestIdentitySyncRepository(t *testing.T) {
 		}
 		done := make(chan error, 1)
 		go func() {
-			_, err := repo.CreateOIDCSession(ctx, issuer, subject, &issued, "ua", "")
+			_, err := repo.CreateOIDCSession(ctx, issuer, subject, &issued, "ua", "", "")
 			done <- err
 		}()
 		select {
@@ -213,11 +213,11 @@ func TestIdentitySyncRepository(t *testing.T) {
 			t.Fatal(err)
 		}
 		issued = time.Unix(time.Now().Unix(), 0)
-		session, err := repo.CreateOIDCSession(ctx, issuer, subject, &issued, "ua", "")
+		session, err := repo.CreateOIDCSession(ctx, issuer, subject, &issued, "ua", "", "")
 		if err != nil || session.UserID != account || session.RefreshToken == "" {
 			t.Fatalf("sign-in after the revoke: %+v %v", session, err)
 		}
-		if _, err := repo.CreateOIDCSession(ctx, issuer, subject, nil, "probe", ""); err != nil {
+		if _, err := repo.CreateOIDCSession(ctx, issuer, subject, nil, "probe", "", ""); err != nil {
 			t.Fatalf("probe session: %v", err)
 		}
 		if n := live(); n != 2 {
@@ -225,7 +225,7 @@ func TestIdentitySyncRepository(t *testing.T) {
 		}
 		// The marker is per account: another account's sign-in is unaffected, and an unlinked or
 		// ineligible identity is refused as ineligible.
-		if _, err := repo.CreateOIDCSession(ctx, issuer, "subject-bystander", &issued, "ua", ""); err != nil {
+		if _, err := repo.CreateOIDCSession(ctx, issuer, "subject-bystander", &issued, "ua", "", ""); err != nil {
 			t.Fatalf("bystander sign-in: %v", err)
 		}
 		disabled := newUser("idsync-straddle-disabled", roleID)
@@ -236,11 +236,11 @@ func TestIdentitySyncRepository(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, s := range []string{"never-linked", "subject-disabled"} {
-			if _, err := repo.CreateOIDCSession(ctx, issuer, s, &issued, "ua", ""); !errors.Is(err, users.ErrIdentityAccountIneligible) {
+			if _, err := repo.CreateOIDCSession(ctx, issuer, s, &issued, "ua", "", ""); !errors.Is(err, users.ErrIdentityAccountIneligible) {
 				t.Fatalf("sign-in for %q: %v", s, err)
 			}
 		}
-		if _, err := repo.CreateOIDCSession(ctx, otherIssuer, subject, &issued, "ua", ""); !errors.Is(err, users.ErrIdentityAccountIneligible) {
+		if _, err := repo.CreateOIDCSession(ctx, otherIssuer, subject, &issued, "ua", "", ""); !errors.Is(err, users.ErrIdentityAccountIneligible) {
 			t.Fatalf("sign-in for another issuer: %v", err)
 		}
 	})
