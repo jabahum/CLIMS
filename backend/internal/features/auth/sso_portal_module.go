@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -114,6 +115,7 @@ func (s *SSO) portalModuleSignIn(c fiber.Ctx) error {
 	case errors.Is(err, pgx.ErrNoRows):
 		return response.Error(c, 403, moduleNotLinked, nil)
 	case err != nil:
+		slog.Warn("portal module sign-in: account lookup failed", "err", err)
 		return response.Error(c, 503, moduleFailed, nil)
 	}
 	if !signInEligible(user) {
@@ -127,6 +129,7 @@ func (s *SSO) portalModuleSignIn(c fiber.Ctx) error {
 	case errors.Is(err, users.ErrIdentityAccountIneligible):
 		return response.Error(c, 403, moduleNotLinked, nil)
 	case err != nil:
+		slog.Warn("portal module sign-in: session not created", "err", err)
 		return response.Error(c, 503, moduleFailed, nil)
 	}
 	return s.sendSession(c, session)

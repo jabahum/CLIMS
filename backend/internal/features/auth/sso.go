@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"slices"
 	"strings"
@@ -99,6 +100,7 @@ func (s *SSO) checkPortalAccess(ctx context.Context, accessToken, subject string
 	case errors.Is(err, platform.ErrForbidden), errors.Is(err, platform.ErrUnauthorized):
 		return "denied"
 	case err != nil:
+		slog.Warn("portal access check failed", "err", err)
 		return "failed"
 	}
 	if access.Subject != subject || !slices.Contains(access.Roles, accessRole) {
