@@ -145,16 +145,21 @@ signs in again silently.
    in `OIDC_PORTAL_ORIGINS` (comma-separated; it defaults to `PORTAL_ORIGIN`).
    Portal sign-in (`OIDC_*`) must already be on. The API then accepts module
    sign-ins and CORS requests from those origins only. If `PORTAL_ORIGIN` is set,
-   also add `keycloakScope: identity:read` to the manifest's `launch.config`.
+   the API also checks access with the portal, so give `clims-portal` the same
+   scopes as `clims` (**Client scopes**: the portal-audience scope that adds
+   `moh-platform-api` as **Default**, `identity:read` as **Optional**) and add
+   `keycloakScope: identity:read` to the manifest's `launch.config`.
 3. **CLIMS image.** Nothing to do: the production image builds the module and
    serves it at `https://<clims-host>/portal/single-spa.js`, with CORS.
 4. **Portal.** Fill in [`clims.portal-module.application.yaml`](clims.portal-module.application.yaml)
-   (the CLIMS address in `entryUrl` and `apiBaseUrl`, support and owner) and
-   import it in **Admin → Systems → Import manifest**. It has the same id and
-   access role as `clims.application.yaml`, so it turns the existing CLIMS entry
-   into the module; users who could open CLIMS still can. Changing an active
-   entry takes it back through the portal's activation steps, so reactivate it
-   once imported. To go back to the tab, import `clims.application.yaml` again.
+   (the CLIMS address in `entryUrl` and `apiBaseUrl`, support and owner). The
+   portal won't change the manifest of an active application, so in
+   **Admin → Systems** suspend CLIMS first, then **Import manifest**, then take
+   it back through configured, validated, approved and active (CLIMS is hidden
+   from users in between). The manifest has the same id and access role as
+   `clims.application.yaml`, so it turns the existing CLIMS entry into the
+   module; users who could open CLIMS still can. To go back to the tab, do the
+   same with `clims.application.yaml`.
 
 To try it on a local portal, run `npm run dev:portal` in `frontend/` (the module
 on `http://localhost:4317`), start the API with `OIDC_PORTAL_CLIENT_ID=clims-portal`
