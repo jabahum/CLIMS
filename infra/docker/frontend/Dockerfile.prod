@@ -20,6 +20,9 @@ COPY --from=dependencies /app/node_modules ./node_modules
 COPY . .
 RUN test -z "$VERSION" || test "$VERSION" = "$(node -p "require('./package.json').version")"
 RUN npm run build
+# The same screens as a hosted module of the MoH portal (frontend/portal/), served
+# from /portal/ by the app itself. The portal imports /portal/single-spa.js.
+RUN npm run build:portal && rm -rf public/portal && cp -r dist-portal public/portal
 
 FROM node:22-alpine AS runner
 WORKDIR /app

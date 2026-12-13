@@ -1,3 +1,5 @@
+import { themeRoots } from '@/components/theme/themeRoot';
+
 /*
  * Pictures of rendered visuals for PDF reports and "Download image". Charts are
  * SVG styled by CSS variables, so they are captured as they look on screen, but
@@ -31,17 +33,16 @@ function keep(node: Node): boolean {
  * back. Two frames let the browser restyle the charts before they are read.
  */
 export async function inLightTheme<T>(capture: () => Promise<T>): Promise<T> {
-  const root = document.documentElement;
-  const wasDark = root.classList.contains('dark');
-  if (wasDark) {
-    root.classList.remove('dark');
+  const roots = themeRoots().filter((root) => root.classList.contains('dark'));
+  if (roots.length > 0) {
+    for (const root of roots) root.classList.remove('dark');
     await nextFrame();
     await nextFrame();
   }
   try {
     return await capture();
   } finally {
-    if (wasDark) root.classList.add('dark');
+    for (const root of roots) root.classList.add('dark');
   }
 }
 

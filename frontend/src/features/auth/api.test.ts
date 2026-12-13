@@ -4,6 +4,7 @@ import { ApiError, createHttpClient } from '@/lib/api';
 import { createFakeAdapter } from '@/test/fakeAdapter';
 
 import {
+  completePortalModuleSignIn,
   completePortalSignIn,
   getCurrentUser,
   listMySessions,
@@ -246,6 +247,45 @@ describe('completePortalSignIn', () => {
       body: { success: false, message: 'start sign-in again from the portal' },
     });
     await expect(completePortalSignIn(http)).rejects.toBeInstanceOf(ApiError);
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+});
+
+describe('completePortalModuleSignIn', () => {
+  it('sends the Keycloak token instead of a stored session token', async () => {
+    const { http, requests } = setup({
+      status: 200,
+      body: {
+        success: true,
+        data: {
+          token: 'tok_module',
+          refresh_token: 'refresh_module',
+          user: {
+            id: '6f1c2a7e-0000-4000-8000-000000000001',
+            username: 'akello',
+            role: { id: 2, name: 'dcfp', permissions: [] },
+          },
+        },
+      },
+    });
+
+    const session = await completePortalModuleSignIn(http, 'keycloak-access-token');
+
+    expect(session).toMatchObject({ token: 'tok_module', user: { username: 'akello' } });
+    expect(requests[0]).toMatchObject({ method: 'POST', url: '/auth/sso/portal-module' });
+    expect(requests[0]?.authorization).toBe('Bearer keycloak-access-token');
+  });
+
+  it('reports a refusal without ending a session', async () => {
+    const { http, onUnauthorized } = setup({
+      status: 403,
+      body: { success: false, message: 'you do not have access to CLIMS' },
+    });
+
+    await expect(completePortalModuleSignIn(http, 'keycloak-access-token')).rejects.toMatchObject({
+      kind: 'forbidden',
+      message: 'you do not have access to CLIMS',
+    });
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 });

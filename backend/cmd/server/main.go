@@ -79,8 +79,16 @@ func main() {
 	app.Use(middleware.NewSlogLogger())
 
 	app.Use(helmet.New())
+	if cfg.OIDCPortalClientID != "" && cfg.OIDCClientID == "" {
+		log.Fatal("OIDC_PORTAL_CLIENT_ID needs portal sign-in (OIDC_CLIENT_ID and the other OIDC_* settings) to be on")
+	}
+	// The module hosted in the portal calls the API from the portal's own origin.
+	corsOrigins := []string{"http://localhost:3000"}
+	if cfg.OIDCPortalClientID != "" {
+		corsOrigins = append(corsOrigins, cfg.OIDCPortalOrigins...)
+	}
 	app.Use(cors.New(cors.Config{
-		AllowOrigins:     []string{"http://localhost:3000"},
+		AllowOrigins:     corsOrigins,
 		AllowMethods:     []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization"},
 		AllowCredentials: true,
@@ -132,6 +140,12 @@ func main() {
 			}
 			sso.UsePortalAccess(portal)
 			log.Printf("Portal sign-in also checks current access with the portal at %s", cfg.PortalOrigin)
+		}
+		if cfg.OIDCPortalClientID != "" {
+			if err := sso.EnablePortalModule(cfg.OIDCPortalClientID, cfg.OIDCPortalOrigins); err != nil {
+				log.Fatalf("CLIMS portal module configuration: %v", err)
+			}
+			log.Printf("Sign-in for the CLIMS module in the portal is on for %v", cfg.OIDCPortalOrigins)
 		}
 		sso.Register(app)
 	} else if cfg.PortalOrigin != "" {

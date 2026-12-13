@@ -13,6 +13,7 @@ import {
 import type { StorageLike } from '@/lib/storage/jsonStorage';
 
 import { applyTheme, loadTheme, saveTheme, type Theme } from './theme';
+import { themeRoots } from './themeRoot';
 
 interface ThemeContextValue {
   theme: Theme;
@@ -38,7 +39,7 @@ export function ThemeProvider({ storage, children }: ThemeProviderProps) {
   const [theme, setThemeState] = useState(() => loadTheme(storage));
 
   useEffect(() => {
-    applyTheme(document.documentElement, theme);
+    for (const root of themeRoots()) applyTheme(root, theme);
   }, [theme]);
 
   const setTheme = useCallback(

@@ -1,0 +1,7 @@
+/* IBM Plex Sans, self-hosted. Separate from globals.css because the portal
+   build (portal/) shares that sheet, and the portal already loads Plex. */
+@import '@fontsource/ibm-plex-sans/latin-400.css';
+@import '@fontsource/ibm-plex-sans/latin-400-italic.css';
+@import '@fontsource/ibm-plex-sans/latin-500.css';
+@import '@fontsource/ibm-plex-sans/latin-600.css';
+@import '@fontsource/ibm-plex-sans/latin-700.css';

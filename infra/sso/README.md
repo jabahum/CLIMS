@@ -118,6 +118,56 @@ of the linked account's sessions, like `POST /sessions/revoke`. Each logout is
 audited as `user.sessions_revoked` with source `backchannel_logout`. Sessions
 started before migration 000045 have no saved `sid` and aren't matched.
 
+## CLIMS inside the portal
+
+CLIMS can also run inside the Integrated Health Portal as a hosted module: the
+portal loads CLIMS's screens at `/apps/extensions/clims`, in the portal's own
+page, instead of opening CLIMS's site in a tab. It is the same app, built a
+second way (`frontend/portal/`, see its README); CLIMS's own site keeps working.
+
+How sign-in works: the person is already signed in to the portal, so the module
+asks Keycloak for a token silently (check-sso with PKCE) through its own public
+client, `clims-portal`, and sends it to `POST /api/v1/auth/sso/portal-module`.
+The API checks it as strictly as the callback checks the ID token (issuer,
+`aud` naming `clims`, `azp` = `clims-portal`, `clims_access`, the portal's
+access check when `PORTAL_ORIGIN` is set, the recorded account link) and starts
+an ordinary CLIMS session. The session stays in the page's memory; a reload
+signs in again silently.
+
+1. **Keycloak.** Import [`clims-portal.keycloak-client.json`](clims-portal.keycloak-client.json)
+   into the portal's realm. Replace `https://portals.health.go.ug` if the portal
+   has another address. It is public (no secret), allows the portal's
+   `/silent-check-sso.html` and `/apps/extensions/clims/*`, and its access tokens
+   carry `clims` in `aud` and the `clims` client roles as `clims_roles`. Replace
+   `clims.example.org` in its back-channel logout URL with CLIMS's address. No
+   user needs a role on `clims-portal`: access stays `clims_access` on `clims`.
+2. **CLIMS API.** Set `OIDC_PORTAL_CLIENT_ID=clims-portal`, and the portal origin
+   in `OIDC_PORTAL_ORIGINS` (comma-separated; it defaults to `PORTAL_ORIGIN`).
+   Portal sign-in (`OIDC_*`) must already be on. The API then accepts module
+   sign-ins and CORS requests from those origins only. If `PORTAL_ORIGIN` is set,
+   also add `keycloakScope: identity:read` to the manifest's `launch.config`.
+3. **CLIMS image.** Nothing to do: the production image builds the module and
+   serves it at `https://<clims-host>/portal/single-spa.js`, with CORS.
+4. **Portal.** Fill in [`clims.portal-module.application.yaml`](clims.portal-module.application.yaml)
+   (the CLIMS address in `entryUrl` and `apiBaseUrl`, support and owner) and
+   import it in **Admin → Systems → Import manifest**. It has the same id and
+   access role as `clims.application.yaml`, so it turns the existing CLIMS entry
+   into the module; users who could open CLIMS still can. Changing an active
+   entry takes it back through the portal's activation steps, so reactivate it
+   once imported. To go back to the tab, import `clims.application.yaml` again.
+
+To try it on a local portal, run `npm run dev:portal` in `frontend/` (the module
+on `http://localhost:4317`), start the API with `OIDC_PORTAL_CLIENT_ID=clims-portal`
+and `OIDC_PORTAL_ORIGINS=http://localhost:3000`, create `clims-portal` in the
+local realm with `http://localhost:3000` in place of the portal address, and
+import [`clims.portal-module.development.application.yaml`](clims.portal-module.development.application.yaml).
+
+Signing out of CLIMS inside the portal ends the CLIMS session only; the person
+stays signed in to the portal and can open CLIMS again. Signing out of the portal
+ends the module's CLIMS sessions through back-channel logout to `clims-portal`
+(the API accepts logout tokens for that client while `OIDC_PORTAL_CLIENT_ID` is
+set), as it does for the tab through `clims`.
+
 ## Identity sync (contract 1.1)
 
 With `IDENTITY_SYNC_CLIENT_ID` set, CLIMS serves the MoH identity-sync contract

@@ -1,0 +1,45 @@
+# CLIMS inside the Integrated Health Portal, as a hosted module: the portal loads
+# CLIMS's screens at /apps/extensions/clims instead of opening CLIMS's own site.
+# Same id and access role as clims.application.yaml, so importing this replaces
+# the portal's external CLIMS tile; importing clims.application.yaml again
+# switches back. CLIMS's own site keeps working either way.
+#
+# Replace clims.example.org with CLIMS's public address. The CLIMS API needs
+# OIDC_PORTAL_CLIENT_ID=clims-portal and the portal origin in OIDC_PORTAL_ORIGINS
+# (or PORTAL_ORIGIN); see README.md, "CLIMS inside the portal".
+apiVersion: portal.moh.go.ug/v1alpha1
+kind: Application
+metadata:
+  id: clims
+  name: CLIMS
+  version: 2.7.0
+  description: Condom distribution, stock and hotspot management
+spec:
+  environment: production
+  owner:
+    team: CLIMS
+    name: CLIMS administrator
+    email: clims@example.org
+  supportUrl: https://clims.example.org/support
+  category: Laboratory
+  icon: laboratory
+  launch:
+    mode: microfrontend
+    route: /apps/extensions/clims
+    appName: "@moh-extensions/clims"
+    entryUrl: https://clims.example.org/portal/single-spa.js
+    config:
+      # Absolute: the module runs on the portal's origin.
+      apiBaseUrl: https://clims.example.org/api/v1
+      keycloakUrl: https://auth.health.go.ug
+      keycloakRealm: MoH
+      keycloakClientId: clims-portal
+      # Only when the CLIMS API sets PORTAL_ORIGIN (it then asks the portal about access):
+      # keycloakScope: identity:read
+  access:
+    roles: [clims_access]
+  navigation:
+    - id: clims-home
+      label: CLIMS
+      path: /apps/extensions/clims
+      icon: laboratory

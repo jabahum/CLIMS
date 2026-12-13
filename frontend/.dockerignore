@@ -6,3 +6,5 @@ node_modules
 README.md
 coverage
 *.log
+dist-portal
+public/portal

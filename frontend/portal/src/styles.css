@@ -1,0 +1,23 @@
+/*
+ * The portal build's stylesheet: the app's own (src/styles/globals.css), minus
+ * the IBM Plex files the portal already loads. scopeCss.ts confines every rule
+ * here to the module's containers, so the selectors below are written as if
+ * the module owned the page.
+ */
+@import '../../src/styles/globals.css';
+@source '../../src';
+
+/* Below the portal's header, not over it: the sidebar spans CLIMS's own area. */
+[data-slot='sidebar-wrapper'] {
+  position: relative;
+}
+[data-slot='sidebar-container'] {
+  position: absolute;
+  height: auto;
+}
+
+/* Dialogs, menus and tooltips above the portal's header and side rail. */
+.clims-module.clims-module-overlays {
+  position: relative;
+  z-index: 9000;
+}

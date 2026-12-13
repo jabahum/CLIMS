@@ -26,6 +26,7 @@ import { useDistrictContext } from '@/features/district/DistrictContext';
 import { useRegions } from '@/features/geography/queries';
 import type { ExportColumn } from '@/lib/export/excel';
 import { formatNumber } from '@/lib/format';
+import { replaceAddress } from '@/navigation/replaceAddress';
 import { cn } from '@/lib/utils';
 
 import { HotspotDetail } from './map/HotspotDetail';
@@ -172,14 +173,14 @@ export default function HotspotMapPage({
   const paramsKey = params.toString();
   const state = useMemo(() => parseMapState(new URLSearchParams(paramsKey)), [paramsKey]);
 
-  // Written with the History API, which Next.js follows, so changing a filter or
-  // the selection is not a navigation.
+  // Written to the address without a navigation (see replaceAddress), so changing
+  // a filter or the selection does not reload the page.
   const setState = useCallback(
     (patch: Partial<MapState>) => {
       const current = new URLSearchParams(paramsKey);
       const next = writeMapState(current, { ...parseMapState(current), ...patch });
       const query = next.toString();
-      window.history.replaceState(null, '', query ? `${pathname}?${query}` : pathname);
+      replaceAddress(query ? `${pathname}?${query}` : pathname);
     },
     [paramsKey, pathname],
   );

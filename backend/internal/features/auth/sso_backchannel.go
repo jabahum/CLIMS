@@ -57,6 +57,10 @@ func (s *SSO) verifyLogoutToken(ctx context.Context, raw string) (logoutRequest,
 		return logoutRequest{}, errLogoutToken
 	}
 	tok, err := s.logoutVerifier.Verify(ctx, raw)
+	if err != nil && s.module != nil {
+		// Sessions the portal module started belong to its own Keycloak client.
+		tok, err = s.module.logoutVerifier.Verify(ctx, raw)
+	}
 	if err != nil {
 		return logoutRequest{}, errLogoutToken
 	}

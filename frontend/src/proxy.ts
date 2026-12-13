@@ -64,8 +64,9 @@ export const config = {
   matcher: [
     {
       // Pages only: not the API, docs and health paths that belong to the
-      // backend, and not static files, which carry no markup to protect.
-      source: '/((?!api|docs|health|_next/static|_next/image|favicon.ico).*)',
+      // backend, and not static files, which carry no markup to protect
+      // (including the portal module in public/portal).
+      source: '/((?!api|docs|health|portal/|_next/static|_next/image|favicon.ico).*)',
       // A prefetch is not shown to anyone, so it needs no policy of its own.
       missing: [
         { type: 'header', key: 'next-router-prefetch' },

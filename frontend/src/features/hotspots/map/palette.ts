@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
+import { primaryThemeRoot } from '@/components/theme/themeRoot';
+
 import type { ColourBy } from './filters';
 import {
   DISPENSER_LABELS,
@@ -84,7 +86,7 @@ const ALL_TOKENS = [
 ];
 
 function readPalette(): MapPalette {
-  const style = getComputedStyle(document.documentElement);
+  const style = getComputedStyle(primaryThemeRoot());
   const tokens: Record<string, string> = {};
   for (const token of ALL_TOKENS) {
     tokens[token] = style.getPropertyValue(token).trim() || '#808080';
@@ -98,14 +100,14 @@ function readPalette(): MapPalette {
 let cached: { key: string; palette: MapPalette } | null = null;
 
 function snapshot(): MapPalette {
-  const key = document.documentElement.className;
+  const key = primaryThemeRoot().className;
   if (cached?.key !== key) cached = { key, palette: readPalette() };
   return cached.palette;
 }
 
 function subscribe(onChange: () => void): () => void {
   const observer = new MutationObserver(onChange);
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  observer.observe(primaryThemeRoot(), { attributes: true, attributeFilter: ['class'] });
   return () => {
     observer.disconnect();
   };
@@ -120,7 +122,7 @@ export function useMapPalette(): MapPalette {
 export function useIsDarkTheme(): boolean {
   return useSyncExternalStore(
     subscribe,
-    () => document.documentElement.classList.contains('dark'),
+    () => primaryThemeRoot().classList.contains('dark'),
     () => false,
   );
 }

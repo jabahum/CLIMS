@@ -104,3 +104,37 @@ func TestTrustedProxies(t *testing.T) {
 		t.Fatal("a value that is not an IP or CIDR should fail at startup")
 	}
 }
+
+func TestPortalOrigins(t *testing.T) {
+	cases := []struct {
+		client, origins string
+		want            []string
+		fails           bool
+	}{
+		{client: "", origins: "", want: nil},
+		{client: "clims-portal", origins: " https://portal.health.go.ug , http://localhost:5173", want: []string{"https://portal.health.go.ug", "http://localhost:5173"}},
+		{client: "clims-portal", origins: "", fails: true},
+		{client: "clims-portal", origins: "http://portal.health.go.ug", fails: true},
+		{client: "clims-portal", origins: "https://portal.health.go.ug/", fails: true},
+		{client: "clims-portal", origins: "https://portal.health.go.ug/apps", fails: true},
+		{client: "clims-portal", origins: "portal.health.go.ug", fails: true},
+	}
+	for _, tc := range cases {
+		got, err := parsePortalOrigins(tc.client, tc.origins)
+		if tc.fails {
+			if err == nil {
+				t.Errorf("%q with client %q: want an error, got %v", tc.origins, tc.client, got)
+			}
+			continue
+		}
+		if err != nil || len(got) != len(tc.want) {
+			t.Errorf("%q: got %v, %v; want %v", tc.origins, got, err, tc.want)
+			continue
+		}
+		for i := range got {
+			if got[i] != tc.want[i] {
+				t.Errorf("%q: got %v, want %v", tc.origins, got, tc.want)
+			}
+		}
+	}
+}

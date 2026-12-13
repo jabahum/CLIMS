@@ -62,6 +62,9 @@ type SSO struct {
 	secure         bool
 	// portal, when set, is asked at sign-in whether the person may use CLIMS right now.
 	portal portalAccess
+	// provider and module serve sign-in for the module hosted in the portal (sso_portal_module.go).
+	provider *oidc.Provider
+	module   *portalModule
 }
 
 // portalAccess is the platform client's access check: the portal's current decision for a signed-in
@@ -117,6 +120,7 @@ func NewSSO(ctx context.Context, issuer, clientID, secret, publicOrigin, jwtSecr
 	}
 	backchannel, _ := accounts.(backchannelAccounts)
 	return &SSO{
+		provider:    provider,
 		backchannel: backchannel,
 		// A logout token need not carry exp; its iat is checked instead.
 		logoutVerifier: provider.Verifier(&oidc.Config{ClientID: clientID, SupportedSigningAlgs: []string{oidc.RS256}, SkipExpiryCheck: true}),
@@ -149,6 +153,10 @@ func (s *SSO) Register(app *fiber.App) {
 	if s.backchannel != nil {
 		// Called by Keycloak itself, server to server: no Origin, no cookies.
 		g.Post("/backchannel-logout", s.backchannelLogout)
+	}
+	if s.module != nil {
+		// Called by the module inside the portal, from the portal's origin, with a bearer token.
+		g.Post(portalModuleRoute, authRateLimit(true), s.portalModuleSignIn)
 	}
 }
 
@@ -264,6 +272,11 @@ func (s *SSO) exchange(c fiber.Ctx) error {
 	case err != nil:
 		return response.Error(c, 500, "failed to start session", nil)
 	}
+	return s.sendSession(c, session)
+}
+
+// sendSession answers with a started session in the same shape as a password login.
+func (s *SSO) sendSession(c fiber.Ctx, session users.IssuedSession) error {
 	tokens, err := signTokens(s.jwtSecret, session)
 	if err != nil {
 		return response.Error(c, 500, "failed to generate token", nil)

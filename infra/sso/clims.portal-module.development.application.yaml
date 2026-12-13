@@ -1,0 +1,36 @@
+# CLIMS as a hosted module of a local portal (ENVIRONMENT=development), with the
+# module from `npm run dev:portal` (http://localhost:4317) and the CLIMS API on
+# http://localhost:8080. See README.md, "CLIMS inside the portal".
+apiVersion: portal.moh.go.ug/v1alpha1
+kind: Application
+metadata:
+  id: clims
+  name: CLIMS
+  version: 2.7.0
+  description: Condom distribution, stock and hotspot management
+spec:
+  environment: development
+  owner:
+    team: CLIMS
+    name: CLIMS developer
+    email: clims@example.org
+  supportUrl: https://clims.example.org/support
+  category: Laboratory
+  icon: laboratory
+  launch:
+    mode: microfrontend
+    route: /apps/extensions/clims
+    appName: "@moh-extensions/clims"
+    entryUrl: http://localhost:4317/single-spa.js
+    config:
+      apiBaseUrl: http://localhost:8080/api/v1
+      keycloakUrl: https://localhost:8443
+      keycloakRealm: moh-realm
+      keycloakClientId: clims-portal
+  access:
+    roles: [clims_access]
+  navigation:
+    - id: clims-home
+      label: CLIMS
+      path: /apps/extensions/clims
+      icon: laboratory

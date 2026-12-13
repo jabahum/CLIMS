@@ -47,6 +47,12 @@ type backchannelHarness struct {
 
 func newBackchannelHarness(t *testing.T) *backchannelHarness {
 	t.Helper()
+	return newBackchannelHarnessWith(t, nil)
+}
+
+// newBackchannelHarnessWith runs setup on the SSO before its routes are registered.
+func newBackchannelHarnessWith(t *testing.T, setup func(*SSO)) *backchannelHarness {
+	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -69,6 +75,9 @@ func newBackchannelHarness(t *testing.T) *backchannelHarness {
 	sso, err := NewSSO(context.Background(), h.issuer, "clims", "client-secret", "https://clims.example.org", "test-secret", h.store)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if setup != nil {
+		setup(sso)
 	}
 	h.app = fiber.New()
 	sso.Register(h.app)
@@ -206,4 +215,29 @@ func TestJTIStoreForgetsExpiredIDs(t *testing.T) {
 	if !j.reserve("b", now.Add(time.Minute)) || len(j.seen) != 1 {
 		t.Fatalf("expired ids kept: %v", j.seen)
 	}
+}
+
+func TestBackchannelLogoutForThePortalModule(t *testing.T) {
+	moduleToken := func(h *backchannelHarness) string {
+		return h.logoutToken("kc-module", func(c jwt.MapClaims) { c["aud"] = "clims-portal" })
+	}
+	t.Run("ends the module's sessions when the module is on", func(t *testing.T) {
+		h := newBackchannelHarnessWith(t, func(sso *SSO) {
+			if err := sso.EnablePortalModule("clims-portal", []string{"https://portal.example.org"}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if got := h.post(moduleToken(h)); got != 200 {
+			t.Fatalf("logout for the module's client: %d, want 200", got)
+		}
+		if got := h.post(h.logoutToken("kc-1", func(c jwt.MapClaims) { c["aud"] = "poesgo" })); got != 400 {
+			t.Fatalf("logout for another client: %d, want 400", got)
+		}
+	})
+	t.Run("refuses the module's client when the module is off", func(t *testing.T) {
+		h := newBackchannelHarness(t)
+		if got := h.post(moduleToken(h)); got != 400 {
+			t.Fatalf("logout for the module's client without the module: %d, want 400", got)
+		}
+	})
 }
