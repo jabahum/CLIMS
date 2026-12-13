@@ -10,8 +10,11 @@ import type { Workspace } from '@/navigation/navigation';
  * CLIMS then hides its top bar and sidebar and hands the frame its menu.
  */
 export interface HostChrome {
-  /** The menu as the signed-in person sees it, whenever it changes. */
-  showMenu: (workspaces: readonly Workspace[]) => void;
+  /**
+   * The menu as the signed-in person sees it, whenever it changes: their
+   * workspaces and the one the current page belongs to, as the sidebar shows them.
+   */
+  showMenu: (workspaces: readonly Workspace[], current: Workspace) => void;
 }
 
 const HostChromeContext = createContext<HostChrome | null>(null);

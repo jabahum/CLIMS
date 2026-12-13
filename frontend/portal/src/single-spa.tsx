@@ -72,8 +72,8 @@ export function mount(props: PortalProps): Promise<void> {
   const navigation = typeof props.navigation?.set === 'function' ? props.navigation : null;
   const hostChrome: HostChrome | null = navigation
     ? {
-        showMenu: (workspaces) => {
-          navigation.set(toHostNavigation(workspaces, settings.basename));
+        showMenu: (workspaces, current) => {
+          navigation.set(toHostNavigation(workspaces, current, settings.basename));
         },
       }
     : null;

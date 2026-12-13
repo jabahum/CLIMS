@@ -57,9 +57,10 @@ export function AppShell({
   const mainRef = useRef<HTMLElement>(null);
   useFocusWhenLost(mainRef, pathname);
   const host = useHostChrome();
+  const currentWorkspace = location.workspace;
   useEffect(() => {
-    host?.showMenu(workspaces);
-  }, [host, workspaces]);
+    host?.showMenu(workspaces, currentWorkspace);
+  }, [host, workspaces, currentWorkspace]);
 
   return (
     <SidebarProvider
