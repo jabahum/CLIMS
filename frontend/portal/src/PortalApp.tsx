@@ -4,6 +4,7 @@ import { RouterProvider } from 'react-router-dom';
 import { toast } from 'sonner';
 
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { HostChromeProvider, type HostChrome } from '@/components/layout/hostChrome';
 import { applyTheme, loadTheme } from '@/components/theme/theme';
 import { themeRoots } from '@/components/theme/themeRoot';
 import { OverlayContainerProvider } from '@/components/ui/overlay-container';
@@ -123,9 +124,13 @@ export function getPortalApp(settings: ModuleSettings): PortalAppResult {
   return result;
 }
 
-/** Puts the remembered theme on the module's containers before the first render. */
-export function applyStoredTheme(preferences: StorageLike): void {
-  const theme = loadTheme(preferences);
+/**
+ * Puts the theme on the module's containers before the first render: the
+ * portal's (always light) when the portal draws the frame, otherwise the one
+ * remembered from CLIMS's own theme switch.
+ */
+export function applyModuleTheme(preferences: StorageLike, framedByPortal: boolean): void {
+  const theme = framedByPortal ? 'light' : loadTheme(preferences);
   for (const root of themeRoots()) applyTheme(root, theme);
 }
 
@@ -133,9 +138,11 @@ interface PortalRootProps {
   result: PortalAppResult;
   router: ReturnType<typeof createBrowserRouter>;
   overlays: HTMLElement;
+  /** Set when the portal lists CLIMS's pages in its side panel. */
+  hostChrome: HostChrome | null;
 }
 
-export function PortalRoot({ result, router, overlays }: PortalRootProps) {
+export function PortalRoot({ result, router, overlays, hostChrome }: PortalRootProps) {
   if (result.error) {
     return (
       <p role="alert" className="max-w-2xl p-8 font-sans">
@@ -154,7 +161,9 @@ export function PortalRoot({ result, router, overlays }: PortalRootProps) {
           http={app.http}
           storage={app.preferences}
         >
-          <RouterProvider router={router} />
+          <HostChromeProvider value={hostChrome}>
+            <RouterProvider router={router} />
+          </HostChromeProvider>
         </AppProviders>
       </OverlayContainerProvider>
     </ErrorBoundary>

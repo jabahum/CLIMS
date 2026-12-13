@@ -1,14 +1,16 @@
 /// <reference types="vite/client" />
-import type { ComponentType, ReactNode } from 'react';
-import { Navigate, Outlet, useRouteError, type RouteObject } from 'react-router-dom';
+import { useEffect, type ComponentType, type ReactNode } from 'react';
+import { Navigate, Outlet, useNavigate, useRouteError, type RouteObject } from 'react-router-dom';
 
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { PageLoader } from '@/components/states/PageLoader';
+import { useSignOut } from '@/features/auth/hooks';
 import { RedirectIfSignedIn } from '@/navigation/guards';
 import { HOME_PATH, ONBOARDING_PATH, SIGN_IN_PATH, SSO_COMPLETE_PATH } from '@/navigation/paths';
 
 import { PortalSignIn } from './PortalSignIn';
 import type { PortalIdentity } from './keycloak';
+import { SIGN_OUT_PATH } from './runtime';
 
 /*
  * The portal build's routes, made from the same files Next.js routes to: every
@@ -82,6 +84,20 @@ function SignedInLayout() {
   );
 }
 
+/**
+ * "Sign out of CLIMS" in the portal's side panel: ends the CLIMS session only,
+ * then shows the sign-in page, which says so and offers to open CLIMS again.
+ */
+function PortalSignOut() {
+  const signOut = useSignOut();
+  const navigate = useNavigate();
+  useEffect(() => {
+    signOut();
+    void navigate(SIGN_IN_PATH, { replace: true });
+  }, [signOut, navigate]);
+  return <PageLoader />;
+}
+
 export function portalRoutes(identity: PortalIdentity | null): RouteObject[] {
   const pages: RouteObject[] = Object.entries(pageModules).map(([file, load]) => ({
     path: routePath(file),
@@ -102,6 +118,7 @@ export function portalRoutes(identity: PortalIdentity | null): RouteObject[] {
             </RedirectIfSignedIn>
           ),
         },
+        { path: SIGN_OUT_PATH, element: <PortalSignOut /> },
         // The API's own sign-in flow ends on CLIMS's site, never here.
         { path: SSO_COMPLETE_PATH, element: <Navigate to={SIGN_IN_PATH} replace /> },
         { path: ONBOARDING_PATH, element: <Navigate to={HOME_PATH} replace /> },

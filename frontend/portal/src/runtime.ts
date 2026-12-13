@@ -12,7 +12,28 @@ export interface PortalProps {
   config?: Record<string, string | undefined>;
   /** The signed-in portal user. Display only: CLIMS signs in with its own token (keycloak.ts). */
   auth?: { isAuthenticated?: boolean };
+  /**
+   * The portal's side panel, where CLIMS lists its pages (hostNavigation.ts).
+   * Portals released before it pass none; CLIMS then keeps its own sidebar.
+   */
+  navigation?: HostNavigation;
 }
+
+/** A page, or a labelled group of pages, in the portal's side panel. */
+export interface HostNavigationItem {
+  id: string;
+  label: string;
+  path?: string;
+  children?: HostNavigationItem[];
+}
+
+export interface HostNavigation {
+  set: (items: readonly HostNavigationItem[]) => void;
+  clear: () => void;
+}
+
+/** Signs out of CLIMS from the portal's side panel. */
+export const SIGN_OUT_PATH = '/sign-out';
 
 /** The settings CLIMS reads from the manifest's `launch.config`. */
 export interface ModuleSettings {

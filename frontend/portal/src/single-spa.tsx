@@ -4,10 +4,13 @@ import { StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createBrowserRouter } from 'react-router-dom';
 
+import type { HostChrome } from '@/components/layout/hostChrome';
 import { setThemeRoots } from '@/components/theme/themeRoot';
+import { selectSession } from '@/features/auth/authSlice';
 
 import { portalIdentity } from './keycloak';
-import { applyStoredTheme, getPortalApp, PortalRoot } from './PortalApp';
+import { toHostNavigation } from './hostNavigation';
+import { applyModuleTheme, getPortalApp, PortalRoot } from './PortalApp';
 import { setPortalRouter } from './router';
 import { portalRoutes } from './routes';
 import { readSettings, type PortalProps } from './runtime';
@@ -27,6 +30,7 @@ interface Mounted {
   host: HTMLElement;
   overlays: HTMLElement;
   router: ReturnType<typeof createBrowserRouter>;
+  stopMenuSync: () => void;
 }
 
 let mounted: Mounted | null = null;
@@ -63,7 +67,25 @@ export function mount(props: PortalProps): Promise<void> {
   setThemeRoots([host, overlays]);
 
   const result = getPortalApp(settings);
-  if (result.app) applyStoredTheme(result.app.preferences);
+  // The portal lists CLIMS's pages in its side panel when it can; older portals
+  // pass no navigation, and CLIMS keeps its own top bar and sidebar.
+  const navigation = typeof props.navigation?.set === 'function' ? props.navigation : null;
+  const hostChrome: HostChrome | null = navigation
+    ? {
+        showMenu: (workspaces) => {
+          navigation.set(toHostNavigation(workspaces, settings.basename));
+        },
+      }
+    : null;
+  if (result.app) applyModuleTheme(result.app.preferences, hostChrome !== null);
+  // Signed out of CLIMS: the panel goes back to the manifest's entry.
+  const app = result.app;
+  const stopMenuSync =
+    navigation && app
+      ? app.store.subscribe(() => {
+          if (!selectSession(app.store.getState())) navigation.clear();
+        })
+      : () => undefined;
   const identity = settings.keycloak ? portalIdentity(settings.keycloak) : null;
   const router = createBrowserRouter(portalRoutes(identity), { basename: settings.basename });
   setPortalRouter(router);
@@ -71,17 +93,18 @@ export function mount(props: PortalProps): Promise<void> {
   const root = createRoot(host);
   root.render(
     <StrictMode>
-      <PortalRoot result={result} router={router} overlays={overlays} />
+      <PortalRoot result={result} router={router} overlays={overlays} hostChrome={hostChrome} />
     </StrictMode>,
   );
-  mounted = { root, host, overlays, router };
+  mounted = { root, host, overlays, router, stopMenuSync };
   return Promise.resolve();
 }
 
 export function unmount(): Promise<void> {
   if (!mounted) return Promise.resolve();
-  const { root, host, overlays, router } = mounted;
+  const { root, host, overlays, router, stopMenuSync } = mounted;
   mounted = null;
+  stopMenuSync();
   root.unmount();
   router.dispose();
   setPortalRouter(null);
