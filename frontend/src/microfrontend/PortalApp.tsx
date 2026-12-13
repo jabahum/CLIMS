@@ -1,3 +1,6 @@
+// The module's scoped stylesheet; imported here, not by the public entries, so their type declarations do not name it.
+import '@/styles/microfrontend.css';
+
 import type { QueryClient } from '@tanstack/react-query';
 import type { createBrowserRouter } from 'react-router-dom';
 import { RouterProvider } from 'react-router-dom';
@@ -24,7 +27,7 @@ import { createMemoryStorage, type StorageLike } from '@/lib/storage/jsonStorage
 import { AppProviders } from '@/providers/AppProviders';
 import { createAppStore, type AppStore } from '@/store/store';
 
-import type { ModuleSettings } from './runtime';
+import type { ModuleSettings } from '@/config/runtime';
 import { trackPortalSignOut } from './signOut';
 
 export interface PortalApp {

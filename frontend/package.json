@@ -1,18 +1,45 @@
 {
-  "name": "clims-frontend",
-  "private": true,
+  "name": "@moh-sso/clims",
+  "private": false,
   "version": "2.8.0",
   "description": "CLIMS web client: last-mile condom distribution, stock and hotspot management.",
   "license": "MIT",
   "engines": {
     "node": ">=22.12.0"
   },
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./single-spa": {
+      "types": "./dist/single-spa.d.ts",
+      "import": "./dist/single-spa.js"
+    },
+    "./routes": {
+      "types": "./dist/routes.d.ts",
+      "import": "./dist/routes.js"
+    },
+    "./style.css": "./dist/style.css"
+  },
+  "files": [
+    "dist",
+    "package.json"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "dev": "next dev",
     "mock-api": "node --experimental-strip-types --disable-warning=ExperimentalWarning dev/mock-api.mts",
     "build": "next build",
-    "build:portal": "vite build --config portal/vite.config.mts",
-    "dev:portal": "vite build --config portal/vite.config.mts --watch --mode development & vite preview --config portal/vite.config.mts",
+    "build:lib": "vite build --config vite.lib.config.mts && tsc -p tsconfig.lib.json",
+    "pack:lib": "npm run build:lib && npm pack",
+    "dev:lib": "vite build --config vite.lib.config.mts --watch --mode development & vite preview --config vite.lib.config.mts",
     "start": "next start",
     "typecheck": "next typegen && tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
@@ -24,6 +51,23 @@
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm run test:coverage && npm run build"
+  },
+  "peerDependencies": {
+    "@moh-sso/microfrontend": ">=1.0.0",
+    "@reduxjs/toolkit": "^2.14.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-redux": "^9.3.1",
+    "react-router-dom": "^7.9.6",
+    "single-spa": "^6.0.3"
+  },
+  "peerDependenciesMeta": {
+    "@moh-sso/microfrontend": {
+      "optional": true
+    },
+    "single-spa": {
+      "optional": true
+    }
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans": "^5.2.8",

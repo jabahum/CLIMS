@@ -10,7 +10,7 @@ import { HOME_PATH, ONBOARDING_PATH, SIGN_IN_PATH, SSO_COMPLETE_PATH } from '@/n
 
 import { PortalSignIn } from './PortalSignIn';
 import type { PortalIdentity } from './keycloak';
-import { SIGN_OUT_PATH } from './runtime';
+import { SIGN_OUT_PATH } from '@/config/runtime';
 
 /*
  * The portal build's routes, made from the same files Next.js routes to: every
@@ -32,13 +32,13 @@ interface LayoutModule {
 }
 
 const pageModules = import.meta.glob<PageModule>([
-  '../../src/app/(app)/**/page.tsx',
-  '!../../src/app/(app)/**/\\[...notFound\\]/page.tsx',
+  '/src/app/(app)/**/page.tsx',
+  '!/src/app/(app)/**/\\[...notFound\\]/page.tsx',
 ]);
-const appLayout = import.meta.glob<LayoutModule>('../../src/app/(app)/layout.tsx', {
+const appLayout = import.meta.glob<LayoutModule>('/src/app/(app)/layout.tsx', {
   eager: true,
 });
-const appNotFound = import.meta.glob<PageModule>('../../src/app/(app)/not-found.tsx', {
+const appNotFound = import.meta.glob<PageModule>('/src/app/(app)/not-found.tsx', {
   eager: true,
 });
 
@@ -51,7 +51,7 @@ const only = <T,>(modules: Record<string, T>): T => {
 const AppLayout = only(appLayout).default;
 const NotFound = only(appNotFound).default;
 
-/** `../../src/app/(app)/moh/orders/[id]/page.tsx` → `moh/orders/:id`. */
+/** `/src/app/(app)/moh/orders/[id]/page.tsx` → `moh/orders/:id`. */
 export function routePath(file: string): string {
   return file
     .replace(/^.*\/src\/app\//, '')

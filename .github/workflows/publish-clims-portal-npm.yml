@@ -1,0 +1,90 @@
+name: Publish CLIMS portal npm package
+
+# Publishes frontend/ as @moh-sso/clims (its dist/), the way the partners portal
+# publishes @moh-sso/partners-portal: with npm Trusted Publishing (OIDC), so no
+# token is stored. The version is frontend/package.json's; a version already on
+# npm is skipped.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "frontend/**"
+      - ".github/workflows/publish-clims-portal-npm.yml"
+    tags:
+      - "clims-portal-v*"
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Optional version bump before publishing (none, patch, minor, major)"
+        required: false
+        default: "none"
+        type: choice
+        options:
+          - none
+          - patch
+          - minor
+          - major
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: frontend/.nvmrc
+          registry-url: "https://registry.npmjs.org"
+          cache: "npm"
+          cache-dependency-path: "frontend/package-lock.json"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Optional version bump (manual dispatch)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.bump != 'none' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          npm version "${{ inputs.bump }}" -m "chore(frontend): release v%s"
+          git push origin "HEAD:${{ github.ref_name }}" --follow-tags
+
+      - name: Build the package
+        run: npm run build:lib
+
+      - name: Check if version already exists on npm
+        id: check_npm
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if npm view "@moh-sso/clims@$VERSION" version >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upgrade npm for OIDC Trusted Publishing
+        if: ${{ steps.check_npm.outputs.exists == 'false' }}
+        run: npm install -g npm@latest
+
+      - name: Publish to npm
+        if: ${{ steps.check_npm.outputs.exists == 'false' }}
+        run: npm publish --access public

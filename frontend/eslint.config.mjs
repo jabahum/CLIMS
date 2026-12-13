@@ -21,7 +21,7 @@ export default tseslint.config(
       'test-results',
       'playwright-report',
       '.next-e2e',
-      'dist-portal',
+      'dist',
     ],
   },
 

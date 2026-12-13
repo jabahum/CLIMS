@@ -40,12 +40,12 @@ const nextConfig: NextConfig = {
   headers() {
     return [
       { source: '/:path*', headers: securityHeaders },
-      // The portal build (portal/), copied to public/portal by the image build. The MoH portal
-      // imports it from its own origin, so every file needs CORS; the entry and stylesheet keep
-      // their names across releases, so they are revalidated on every load.
+      // The module build (npm run build:lib, dist/), copied to public/portal by the image build.
+      // The MoH portal imports it from its own origin, so every file needs CORS; the entries and
+      // stylesheet keep their names across releases, so they are revalidated on every load.
       { source: '/portal/:path*', headers: [{ key: 'Access-Control-Allow-Origin', value: '*' }] },
       {
-        source: '/portal/:file(single-spa.js|style.css)',
+        source: '/portal/:file(single-spa.js|index.js|routes.js|style.css)',
         headers: [{ key: 'Cache-Control', value: 'no-cache' }],
       },
     ];
