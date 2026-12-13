@@ -123,7 +123,7 @@ started before migration 000045 have no saved `sid` and aren't matched.
 CLIMS can also run inside the Integrated Health Portal as a hosted module: the
 portal loads CLIMS's screens at `/apps/extensions/clims`, in the portal's own
 page, instead of opening CLIMS's site in a tab. It is the same app, built a
-second way (`frontend/portal/`, see its README); CLIMS's own site keeps working.
+second way (the `@moh-sso/clims` package, see `frontend/src/microfrontend/README.md`); CLIMS's own site keeps working.
 
 How sign-in works: the person is already signed in to the portal, so the module
 asks Keycloak for a token silently (check-sso with PKCE) through its own public

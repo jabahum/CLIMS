@@ -29,7 +29,8 @@ next-env.d.ts
 /blob-report
 /e2e/.auth
 /.next-e2e
-dist-portal
+# The npm package build (npm run build:lib)
+/dist
 
 # The portal build, copied here by the image build (infra/docker/frontend/Dockerfile.prod)
 /public/portal

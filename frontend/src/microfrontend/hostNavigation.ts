@@ -1,7 +1,7 @@
 import type { Workspace } from '@/navigation/navigation';
 import { PROFILE_PATH } from '@/navigation/paths';
 
-import { SIGN_OUT_PATH, type HostNavigationItem } from './runtime';
+import { SIGN_OUT_PATH, type HostNavigationItem } from '@/config/runtime';
 
 /**
  * CLIMS's menu as the portal's side panel shows it, grouped as CLIMS's own

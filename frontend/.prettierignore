@@ -12,5 +12,5 @@ design
 .next-e2e
 test-results
 playwright-report
-dist-portal
+dist
 public/portal

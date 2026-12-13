@@ -1,0 +1,24 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "incremental": false,
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "allowImportingTsExtensions": false,
+    "plugins": []
+  },
+  "include": [
+    "src/index.ts",
+    "src/routes.ts",
+    "src/single-spa.tsx",
+    "src/root.component.tsx",
+    "src/config/runtime.ts",
+    "src/microfrontend.d.ts",
+    "src/microfrontend/shims/*.ts",
+    "src/microfrontend/shims/*.tsx"
+  ],
+  "exclude": ["node_modules", "dist", "src/**/*.test.ts", "src/**/*.test.tsx"]
+}
