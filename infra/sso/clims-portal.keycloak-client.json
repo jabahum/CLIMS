@@ -1,0 +1,57 @@
+{
+  "clientId": "clims-portal",
+  "name": "CLIMS in the portal",
+  "description": "Public client the CLIMS module in the Integrated Health Portal signs in with (check-sso, PKCE). Its access tokens name clims in aud and carry clims_roles.",
+  "enabled": true,
+  "protocol": "openid-connect",
+  "publicClient": true,
+  "standardFlowEnabled": true,
+  "implicitFlowEnabled": false,
+  "directAccessGrantsEnabled": false,
+  "serviceAccountsEnabled": false,
+  "fullScopeAllowed": true,
+  "redirectUris": [
+    "https://portals.health.go.ug/silent-check-sso.html",
+    "https://portals.health.go.ug/apps/extensions/clims/*"
+  ],
+  "webOrigins": ["https://portals.health.go.ug"],
+  "defaultClientScopes": ["web-origins", "acr", "profile", "roles", "basic"],
+  "optionalClientScopes": [],
+  "frontchannelLogout": false,
+  "attributes": {
+    "pkce.code.challenge.method": "S256",
+    "post.logout.redirect.uris": "https://portals.health.go.ug/*",
+    "backchannel.logout.url": "https://clims.example.org/api/v1/auth/sso/backchannel-logout",
+    "backchannel.logout.session.required": "true",
+    "backchannel.logout.revoke.offline.tokens": "false"
+  },
+  "protocolMappers": [
+    {
+      "name": "CLIMS audience",
+      "protocol": "openid-connect",
+      "protocolMapper": "oidc-audience-mapper",
+      "consentRequired": false,
+      "config": {
+        "included.client.audience": "clims",
+        "id.token.claim": "false",
+        "access.token.claim": "true",
+        "introspection.token.claim": "true"
+      }
+    },
+    {
+      "name": "CLIMS access roles",
+      "protocol": "openid-connect",
+      "protocolMapper": "oidc-usermodel-client-role-mapper",
+      "consentRequired": false,
+      "config": {
+        "multivalued": "true",
+        "userinfo.token.claim": "false",
+        "id.token.claim": "false",
+        "access.token.claim": "true",
+        "claim.name": "clims_roles",
+        "jsonType.label": "String",
+        "usermodel.clientRoleMapping.clientId": "clims"
+      }
+    }
+  ]
+}

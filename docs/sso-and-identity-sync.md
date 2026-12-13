@@ -107,6 +107,8 @@ export with `https://clims.example.org` in place of the real host.
 | [infra/sso/clims.keycloak-client.json](../infra/sso/clims.keycloak-client.json)                             | Yes     | `clims` client for Clients → Import client. No secret                                                                  |
 | [infra/sso/clims-identity-sync.keycloak-import.json](../infra/sso/clims-identity-sync.keycloak-import.json) | Yes     | Partial import: `clims_access` and `identity_sync` roles, `clims-identity-sync` client with audience mapper. No secret |
 | [infra/sso/clims.application.yaml](../infra/sso/clims.application.yaml)                                     | Yes     | Portal registry manifest for Systems → Import manifest                                                                 |
+| [infra/sso/clims-portal.keycloak-client.json](../infra/sso/clims-portal.keycloak-client.json)               | Yes     | Public `clims-portal` client for CLIMS inside the portal (optional). No secret                                         |
+| [infra/sso/clims.portal-module.application.yaml](../infra/sso/clims.portal-module.application.yaml)         | Yes     | Portal manifest that opens CLIMS inside the portal instead of a tab (optional)                                         |
 | `infra/sso/*.secret.json`, `infra/sso/*.dashboard.env`                                                      | No      | Local copies holding real secrets                                                                                      |
 | [infra/env/prod.env.example](../infra/env/prod.env.example)                                                 | Yes     | Template for `infra/env/prod.env`                                                                                      |
 | `backend/internal/database/migrations/000014_user_oidc_identities.*`, `000036_session_revocation_marker.*`  | Yes     | Account links and the revocation marker                                                                                |
@@ -125,6 +127,10 @@ To import into a realm that wasn't built from the reference export:
    `clims-identity-sync` → Client scopes → `clims-identity-sync-dedicated` →
    Scope → Assign role → `clims` → `identity_sync`. Without it every sync call
    gets 403.
+
+CLIMS can also open inside the portal instead of in its own tab. That needs
+the extra public client `clims-portal` and two API settings; see
+[CLIMS inside the portal](../infra/sso/README.md#clims-inside-the-portal).
 
 ## 5. Which CLIMS clients work with portal sign-in
 

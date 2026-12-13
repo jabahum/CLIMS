@@ -54,6 +54,9 @@ services:
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       OIDC_PUBLIC_ORIGIN: ${OIDC_PUBLIC_ORIGIN:-}
       PORTAL_ORIGIN: ${PORTAL_ORIGIN:-}
+      # Optional: sign-in for the CLIMS module hosted in the portal (infra/sso/README.md).
+      OIDC_PORTAL_CLIENT_ID: ${OIDC_PORTAL_CLIENT_ID:-}
+      OIDC_PORTAL_ORIGINS: ${OIDC_PORTAL_ORIGINS:-}
       IDENTITY_SYNC_CLIENT_ID: ${IDENTITY_SYNC_CLIENT_ID:-}
       APP_ENV: ${APP_ENV:-production}
       # Addresses allowed to report the client IP; empty trusts the private container network.

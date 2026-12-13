@@ -1,10 +1,11 @@
 'use client';
 
 import { usePathname } from 'next/navigation';
-import { useRef, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { AppSidebar } from '@/components/layout/AppSidebar';
+import { useHostChrome } from '@/components/layout/hostChrome';
 import type { AppNotification, NotificationActions } from '@/components/layout/NotificationsBell';
 import { PageHeading } from '@/components/layout/PageHeading';
 import { TopBar } from '@/components/layout/TopBar';
@@ -32,7 +33,11 @@ interface AppShellProps {
   children: ReactNode;
 }
 
-/** The signed-in frame: top bar, sidebar, heading band and the routed page. */
+/**
+ * The signed-in frame: top bar, sidebar, heading band and the routed page. Inside
+ * the portal (`useHostChrome`) the portal draws the top bar and the menu, so only
+ * the heading band and the page remain.
+ */
 export function AppShell({
   workspaces,
   storage,
@@ -51,6 +56,11 @@ export function AppShell({
   // the new title. Focus left on the sidebar or a tab stays where it is.
   const mainRef = useRef<HTMLElement>(null);
   useFocusWhenLost(mainRef, pathname);
+  const host = useHostChrome();
+  const currentWorkspace = location.workspace;
+  useEffect(() => {
+    host?.showMenu(workspaces, currentWorkspace);
+  }, [host, workspaces, currentWorkspace]);
 
   return (
     <SidebarProvider
@@ -65,9 +75,11 @@ export function AppShell({
       >
         Skip to content
       </a>
-      <TopBar notifications={notifications} notificationActions={notificationActions} />
+      {host ? null : (
+        <TopBar notifications={notifications} notificationActions={notificationActions} />
+      )}
       <div className="flex flex-1">
-        <AppSidebar workspaces={workspaces} location={location} counts={counts} />
+        {host ? null : <AppSidebar workspaces={workspaces} location={location} counts={counts} />}
         <SidebarInset
           ref={mainRef}
           id="main"

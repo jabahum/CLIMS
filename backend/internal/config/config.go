@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"net"
 	"net/url"
@@ -25,6 +26,13 @@ type Config struct {
 	OIDCClientID     string `mapstructure:"OIDC_CLIENT_ID"`
 	OIDCClientSecret string `mapstructure:"OIDC_CLIENT_SECRET"`
 	OIDCPublicOrigin string `mapstructure:"OIDC_PUBLIC_ORIGIN"`
+	// The CLIMS module hosted inside the Integrated Health Portal. OIDC_PORTAL_CLIENT_ID is the public
+	// Keycloak client the module signs in with (such as clims-portal); OIDC_PORTAL_ORIGINS lists the
+	// portal origins it runs on, comma-separated, and defaults to PORTAL_ORIGIN. Leave the client empty
+	// to turn the module's sign-in off.
+	OIDCPortalClientID       string   `mapstructure:"OIDC_PORTAL_CLIENT_ID"`
+	OIDCPortalOriginsSetting string   `mapstructure:"OIDC_PORTAL_ORIGINS"`
+	OIDCPortalOrigins        []string `mapstructure:"-"`
 	// PortalOrigin is PORTAL_ORIGIN: the portal's origin (scheme and host, no path), for example
 	// https://portals.health.go.ug. When set, portal sign-in also asks the portal's platform API
 	// whether the person may use CLIMS right now. Leave empty to rely on the ID token's role alone.
@@ -55,7 +63,7 @@ func LoadConfig() (cfg Config, err error) {
 	v.SetDefault("DB_SSLMODE", "disable")
 	// Binding includes environment-only keys in Unmarshal.
 	for _, key := range []string{"APP_ENV", "PORT", "DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD", "DB_NAME", "DB_SSLMODE", "JWT_SECRET",
-		"TRUSTED_PROXIES", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_PUBLIC_ORIGIN", "PORTAL_ORIGIN", "IDENTITY_SYNC_CLIENT_ID", "IDENTITY_SYNC_TEST_PROBE",
+		"TRUSTED_PROXIES", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_PUBLIC_ORIGIN", "OIDC_PORTAL_CLIENT_ID", "OIDC_PORTAL_ORIGINS", "PORTAL_ORIGIN", "IDENTITY_SYNC_CLIENT_ID", "IDENTITY_SYNC_TEST_PROBE",
 		"FIREBASE_CREDENTIALS_JSON", "FIREBASE_CREDENTIALS_FILE"} {
 		if err := v.BindEnv(key); err != nil {
 			return cfg, err
@@ -74,7 +82,32 @@ func LoadConfig() (cfg Config, err error) {
 	if cfg.TrustedProxies, err = parseTrustedProxies(cfg.TrustedProxiesSetting); err != nil {
 		return cfg, err
 	}
+	if cfg.OIDCPortalOrigins, err = parsePortalOrigins(cfg.OIDCPortalClientID, cmp.Or(cfg.OIDCPortalOriginsSetting, cfg.PortalOrigin)); err != nil {
+		return cfg, err
+	}
 	return cfg, nil
+}
+
+// parsePortalOrigins splits OIDC_PORTAL_ORIGINS (or PORTAL_ORIGIN when that is empty). Each entry is a scheme and host only, HTTPS except
+// on the local machine, and at least one is needed when the portal module's sign-in is on.
+func parsePortalOrigins(clientID, setting string) ([]string, error) {
+	var origins []string
+	for _, entry := range strings.Split(setting, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		u, err := url.Parse(entry)
+		local := u != nil && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1")
+		if err != nil || u.Host == "" || entry != u.Scheme+"://"+u.Host || (u.Scheme != "https" && !(u.Scheme == "http" && local)) {
+			return nil, fmt.Errorf("OIDC_PORTAL_ORIGINS: %q must be a scheme and host only, such as https://portal.health.go.ug", entry)
+		}
+		origins = append(origins, entry)
+	}
+	if clientID != "" && len(origins) == 0 {
+		return nil, fmt.Errorf("OIDC_PORTAL_ORIGINS or PORTAL_ORIGIN is required when OIDC_PORTAL_CLIENT_ID is set")
+	}
+	return origins, nil
 }
 
 // parseTrustedProxies splits TRUSTED_PROXIES and rejects anything that is not an IP or CIDR,

@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { PageLoader } from '@/components/states/PageLoader';
 import { applyTheme, loadTheme } from '@/components/theme/theme';
+import { themeRoots } from '@/components/theme/themeRoot';
 import { ConfigError, parseConfig, type AppConfig } from '@/config/env';
 import {
   selectCurrentUser,
@@ -49,7 +50,8 @@ function createApp(): App {
   });
   const storage = getBrowserStorage();
   // Before the app renders, so a dark-theme user never sees it in light.
-  applyTheme(document.documentElement, loadTheme(storage));
+  const theme = loadTheme(storage);
+  for (const root of themeRoots()) applyTheme(root, theme);
   const sessionStore = createSessionStore(storage);
   const store = createAppStore({ sessionStore });
   syncSessionAcrossTabs(store, sessionStore, window);

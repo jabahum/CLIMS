@@ -66,6 +66,20 @@ export async function completePortalSignIn(http: HttpClient): Promise<Session> {
 }
 
 /**
+ * Signs in the CLIMS module hosted inside the MoH portal (see portal/). The
+ * module sends a Keycloak access token from its own public client; the API
+ * checks it and the account link, and answers as a password login does. A 401
+ * or 403 here is a refusal to explain, never an expired CLIMS session.
+ */
+export async function completePortalModuleSignIn(
+  http: HttpClient,
+  keycloakToken: string,
+): Promise<Session> {
+  const body = await http.post('/auth/sso/portal-module', undefined, { token: keycloakToken });
+  return parseBody(sessionSchema, body, 'portal sign-in');
+}
+
+/**
  * The signed-in user as the server has them now. A deactivated account
  * rejects with a `forbidden` ApiError ("account is disabled").
  */
