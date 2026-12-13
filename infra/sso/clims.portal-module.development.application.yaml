@@ -1,12 +1,12 @@
 # CLIMS as a hosted module of a local portal (ENVIRONMENT=development), with the
-# module from `npm run dev:portal` (http://localhost:4317) and the CLIMS API on
+# module from `npm run dev:lib` in frontend/ (http://localhost:4317) and the CLIMS API on
 # http://localhost:8080. See README.md, "CLIMS inside the portal".
 apiVersion: portal.moh.go.ug/v1alpha1
 kind: Application
 metadata:
   id: clims
   name: CLIMS
-  version: 2.7.0
+  version: 2.8.0
   description: Condom distribution, stock and hotspot management
 spec:
   environment: development
