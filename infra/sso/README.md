@@ -149,10 +149,15 @@ signs in again silently.
    scopes as `clims` (**Client scopes**: the portal-audience scope that adds
    `moh-platform-api` as **Default**, `identity:read` as **Optional**) and add
    `keycloakScope: identity:read` to the manifest's `launch.config`.
-3. **CLIMS image.** Nothing to do: the production image builds the module and
-   serves it at `https://<clims-host>/portal/single-spa.js`, with CORS.
+3. **Module.** Nothing to do: the module is the npm package `@moh-sso/clims`,
+   published from `main` by `.github/workflows/publish-clims-portal-npm.yml`, and
+   the manifest loads it from jsDelivr
+   (`https://cdn.jsdelivr.net/npm/@moh-sso/clims@<version>/dist/single-spa.js`).
+   The CLIMS image also serves a copy at `https://<clims-host>/portal/single-spa.js`,
+   with CORS, for a portal that should not load from a CDN.
 4. **Portal.** Fill in [`clims.portal-module.application.yaml`](clims.portal-module.application.yaml)
-   (the CLIMS address in `entryUrl` and `apiBaseUrl`, support and owner). The
+   (the CLIMS address in `apiBaseUrl`, support and owner; the package version in
+   `entryUrl` and `metadata.version`). The
    portal won't change the manifest of an active application, so in
    **Admin → Systems** suspend CLIMS first, then **Import manifest**, then take
    it back through configured, validated, approved and active (CLIMS is hidden
@@ -161,7 +166,7 @@ signs in again silently.
    module; users who could open CLIMS still can. To go back to the tab, do the
    same with `clims.application.yaml`.
 
-To try it on a local portal, run `npm run dev:portal` in `frontend/` (the module
+To try it on a local portal, run `npm run dev:lib` in `frontend/` (the module
 on `http://localhost:4317`), start the API with `OIDC_PORTAL_CLIENT_ID=clims-portal`
 and `OIDC_PORTAL_ORIGINS=http://localhost:3000`, create `clims-portal` in the
 local realm with `http://localhost:3000` in place of the portal address, and

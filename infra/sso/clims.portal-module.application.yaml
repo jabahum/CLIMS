@@ -4,15 +4,18 @@
 # the portal's external CLIMS tile; importing clims.application.yaml again
 # switches back. CLIMS's own site keeps working either way.
 #
-# Replace clims.example.org with CLIMS's public address. The CLIMS API needs
-# OIDC_PORTAL_CLIENT_ID=clims-portal and the portal origin in OIDC_PORTAL_ORIGINS
-# (or PORTAL_ORIGIN); see README.md, "CLIMS inside the portal".
+# The module is the published npm package @moh-sso/clims, loaded from jsDelivr
+# as the partners portal is. Replace clims.example.org with CLIMS's public
+# address (the API, support). The CLIMS API needs OIDC_PORTAL_CLIENT_ID=clims-portal
+# and the portal origin in OIDC_PORTAL_ORIGINS (or PORTAL_ORIGIN); see README.md,
+# "CLIMS inside the portal".
 apiVersion: portal.moh.go.ug/v1alpha1
 kind: Application
 metadata:
   id: clims
   name: CLIMS
-  version: 2.7.0
+  # The @moh-sso/clims version the entry URL points at.
+  version: 2.8.0
   description: Condom distribution, stock and hotspot management
 spec:
   environment: production
@@ -27,7 +30,11 @@ spec:
     mode: microfrontend
     route: /apps/extensions/clims
     appName: "@moh-extensions/clims"
-    entryUrl: https://clims.example.org/portal/single-spa.js
+    # The published package, served from jsDelivr: immutable per version, CORS
+    # open, text/javascript. To upgrade, change the version here, in entryUrl and
+    # in metadata.version, then import the manifest again. To self-host instead,
+    # use the copy the CLIMS image serves: https://<clims-host>/portal/single-spa.js.
+    entryUrl: https://cdn.jsdelivr.net/npm/@moh-sso/clims@2.8.0/dist/single-spa.js
     config:
       # Absolute: the module runs on the portal's origin.
       apiBaseUrl: https://clims.example.org/api/v1
