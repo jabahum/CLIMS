@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -65,7 +66,9 @@ type IdentitySyncConfig struct {
 	JWTSecret string
 }
 
-// RegisterIdentitySync exposes the identity-sync contract to one dedicated Keycloak client.
+// RegisterIdentitySync exposes the identity-sync contract to one dedicated Keycloak client. It reads
+// the realm's discovery document within ctx; when Keycloak cannot be reached it still registers the
+// routes, which answer 503 until a background retry reaches it, so CLIMS starts either way.
 func RegisterIdentitySync(ctx context.Context, app *fiber.App, repo IdentitySyncAccounts, cfg IdentitySyncConfig) error {
 	if cfg.Audience == "" {
 		cfg.Audience = DefaultIdentitySyncAudience
@@ -78,13 +81,8 @@ func RegisterIdentitySync(ctx context.Context, app *fiber.App, repo IdentitySync
 	if cfg.TestProbe && cfg.JWTSecret == "" {
 		return errors.New("the identity-sync test probe needs the JWT secret")
 	}
-	provider, err := oidc.NewProvider(ctx, cfg.Issuer)
-	if err != nil {
-		return err
-	}
-	verifier := provider.Verifier(&oidc.Config{ClientID: cfg.Audience, SupportedSigningAlgs: []string{oidc.RS256}})
-	s := &identitySync{repo: repo, cfg: cfg}
-	group := app.Group(identitySyncPath, s.authorize(verifier))
+	s := &identitySync{repo: repo, cfg: cfg, source: discoverProvider(ctx, cfg.Issuer, "identity sync")}
+	group := app.Group(identitySyncPath, s.authorize)
 	group.Get("/", s.describe)
 	group.Get("/accounts", s.listAccounts)
 	group.Put("/accounts/:id/identity", s.link)
@@ -97,8 +95,23 @@ func RegisterIdentitySync(ctx context.Context, app *fiber.App, repo IdentitySync
 }
 
 type identitySync struct {
-	repo IdentitySyncAccounts
-	cfg  IdentitySyncConfig
+	repo   IdentitySyncAccounts
+	cfg    IdentitySyncConfig
+	source *providerSource
+	mu     sync.Mutex
+	tokens *oidc.IDTokenVerifier
+}
+
+// verifier checks the service client's tokens, or is nil while Keycloak has not been reached.
+func (s *identitySync) verifier() *oidc.IDTokenVerifier {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tokens == nil {
+		if provider := s.source.provider(); provider != nil {
+			s.tokens = provider.Verifier(&oidc.Config{ClientID: s.cfg.Audience, SupportedSigningAlgs: []string{oidc.RS256}})
+		}
+	}
+	return s.tokens
 }
 
 // syncError sends a contract status with the optional JSON error body. Messages never carry tokens
@@ -114,35 +127,38 @@ func syncError(c fiber.Ctx, status int, code string) error {
 }
 
 // authorize applies the contract's token checks: 401 when the token is missing or fails signature,
-// issuer, lifetime or audience; 403 when it is valid but not the identity-sync client's.
-func (s *identitySync) authorize(verifier *oidc.IDTokenVerifier) fiber.Handler {
-	return func(c fiber.Ctx) error {
-		c.Set(fiber.HeaderCacheControl, "no-store")
-		scheme, token, found := strings.Cut(c.Get(fiber.HeaderAuthorization), " ")
-		if !found || !strings.EqualFold(scheme, "Bearer") || token == "" {
-			return syncError(c, fiber.StatusUnauthorized, "")
-		}
-		ctx, cancel := context.WithTimeout(c.Context(), 10*time.Second)
-		defer cancel()
-		verified, err := verifier.Verify(ctx, token)
-		if err != nil {
-			return syncError(c, fiber.StatusUnauthorized, "")
-		}
-		var claims struct {
-			Type   string `json:"typ"`
-			Client string `json:"azp"`
-			Roles  map[string]struct {
-				Roles []string `json:"roles"`
-			} `json:"resource_access"`
-		}
-		if err := verified.Claims(&claims); err != nil || claims.Type != "Bearer" || claims.Client != s.cfg.ServiceClient ||
-			!slices.Contains(claims.Roles[s.cfg.Audience].Roles, identitySyncRole) {
-			return syncError(c, fiber.StatusForbidden, "")
-		}
-		// Audit entries name the service client, since no person signed in.
-		c.SetContext(audit.AsSystemActor(ctx, "identity-sync:"+s.cfg.ServiceClient))
-		return c.Next()
+// issuer, lifetime or audience; 403 when it is valid but not the identity-sync client's; 503 while
+// CLIMS has not yet reached Keycloak to check tokens at all.
+func (s *identitySync) authorize(c fiber.Ctx) error {
+	c.Set(fiber.HeaderCacheControl, "no-store")
+	scheme, token, found := strings.Cut(c.Get(fiber.HeaderAuthorization), " ")
+	if !found || !strings.EqualFold(scheme, "Bearer") || token == "" {
+		return syncError(c, fiber.StatusUnauthorized, "")
 	}
+	verifier := s.verifier()
+	if verifier == nil {
+		return syncError(c, fiber.StatusServiceUnavailable, "")
+	}
+	ctx, cancel := context.WithTimeout(c.Context(), 10*time.Second)
+	defer cancel()
+	verified, err := verifier.Verify(ctx, token)
+	if err != nil {
+		return syncError(c, fiber.StatusUnauthorized, "")
+	}
+	var claims struct {
+		Type   string `json:"typ"`
+		Client string `json:"azp"`
+		Roles  map[string]struct {
+			Roles []string `json:"roles"`
+		} `json:"resource_access"`
+	}
+	if err := verified.Claims(&claims); err != nil || claims.Type != "Bearer" || claims.Client != s.cfg.ServiceClient ||
+		!slices.Contains(claims.Roles[s.cfg.Audience].Roles, identitySyncRole) {
+		return syncError(c, fiber.StatusForbidden, "")
+	}
+	// Audit entries name the service client, since no person signed in.
+	c.SetContext(audit.AsSystemActor(ctx, "identity-sync:"+s.cfg.ServiceClient))
+	return c.Next()
 }
 
 func (s *identitySync) describe(c fiber.Ctx) error {
