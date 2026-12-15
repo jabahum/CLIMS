@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -51,15 +50,8 @@ func (s *SSO) EnablePortalModule(clientID string, origins []string) error {
 	if clientID == "" || clientID == s.oauth.ClientID || len(origins) == 0 {
 		return errors.New("the portal module needs its own public client (OIDC_PORTAL_CLIENT_ID) and OIDC_PORTAL_ORIGINS")
 	}
-	if s.provider == nil {
-		return fmt.Errorf("the portal module needs the OIDC provider")
-	}
-	s.module = &portalModule{
-		verifier:       s.provider.Verifier(&oidc.Config{ClientID: s.oauth.ClientID, SupportedSigningAlgs: []string{oidc.RS256}}),
-		logoutVerifier: s.provider.Verifier(&oidc.Config{ClientID: clientID, SupportedSigningAlgs: []string{oidc.RS256}, SkipExpiryCheck: true}),
-		client:         clientID,
-		origins:        slices.Clone(origins),
-	}
+	// The verifiers come from Keycloak's discovery document, so SSO.ready sets them up.
+	s.module = &portalModule{client: clientID, origins: slices.Clone(origins)}
 	return nil
 }
 

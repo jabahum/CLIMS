@@ -6,11 +6,11 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -66,6 +66,10 @@ type SSO struct {
 	// provider and module serve sign-in for the module hosted in the portal (sso_portal_module.go).
 	provider *oidc.Provider
 	module   *portalModule
+	// source is Keycloak's discovery. The fields above that come from it (provider, the verifiers and
+	// oauth's endpoint) are set once, by ready, when it has been reached.
+	source    *providerSource
+	discovery sync.Once
 }
 
 // portalAccess is the platform client's access check: the portal's current decision for a signed-in
@@ -109,6 +113,9 @@ func (s *SSO) checkPortalAccess(ctx context.Context, accessToken, subject string
 	return ""
 }
 
+// NewSSO configures portal sign-in. It reads the realm's discovery document within ctx; when Keycloak
+// cannot be reached it still returns, and the sign-in routes answer "unavailable" until a background
+// retry reaches it, so CLIMS starts either way. Invalid settings are still an error.
 func NewSSO(ctx context.Context, issuer, clientID, secret, publicOrigin, jwtSecret string, accounts ssoAccounts) (*SSO, error) {
 	origin, originErr := url.Parse(publicOrigin)
 	idp, issuerErr := url.Parse(issuer)
@@ -116,22 +123,55 @@ func NewSSO(ctx context.Context, issuer, clientID, secret, publicOrigin, jwtSecr
 		!validSSOURL(origin) || !validSSOURL(idp) || origin.Path != "" || publicOrigin != origin.Scheme+"://"+origin.Host {
 		return nil, errors.New("configure OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET and OIDC_PUBLIC_ORIGIN (scheme and host only)")
 	}
-	provider, err := oidc.NewProvider(ctx, issuer)
-	if err != nil {
-		return nil, fmt.Errorf("discover OIDC provider: %w", err)
-	}
 	backchannel, _ := accounts.(backchannelAccounts)
 	return &SSO{
-		provider:    provider,
+		source:      discoverProvider(ctx, issuer, "portal sign-in"),
 		backchannel: backchannel,
-		// A logout token need not carry exp; its iat is checked instead.
-		logoutVerifier: provider.Verifier(&oidc.Config{ClientID: clientID, SupportedSigningAlgs: []string{oidc.RS256}, SkipExpiryCheck: true}),
-		logoutJTIs:     newJTIStore(),
-		oauth: oauth2.Config{ClientID: clientID, ClientSecret: secret, Endpoint: provider.Endpoint(),
+		logoutJTIs:  newJTIStore(),
+		oauth: oauth2.Config{ClientID: clientID, ClientSecret: secret,
 			RedirectURL: publicOrigin + ssoPath + "/callback", Scopes: []string{oidc.ScopeOpenID}},
-		verifier: provider.Verifier(&oidc.Config{ClientID: clientID}),
 		accounts: accounts, jwtSecret: jwtSecret, issuer: issuer, origin: publicOrigin, secure: origin.Scheme == "https",
 	}, nil
+}
+
+// ready reports whether Keycloak has been reached, and the first time it has, sets up everything
+// that comes from its discovery document. Every sign-in route checks it before anything else.
+func (s *SSO) ready() bool {
+	provider := s.source.provider()
+	if provider == nil {
+		return false
+	}
+	s.discovery.Do(func() {
+		clientID := s.oauth.ClientID
+		s.provider = provider
+		s.oauth.Endpoint = provider.Endpoint()
+		s.verifier = provider.Verifier(&oidc.Config{ClientID: clientID})
+		// A logout token need not carry exp; its iat is checked instead.
+		s.logoutVerifier = provider.Verifier(&oidc.Config{ClientID: clientID, SupportedSigningAlgs: []string{oidc.RS256}, SkipExpiryCheck: true})
+		if s.module != nil {
+			s.module.verifier = provider.Verifier(&oidc.Config{ClientID: clientID, SupportedSigningAlgs: []string{oidc.RS256}})
+			s.module.logoutVerifier = provider.Verifier(&oidc.Config{ClientID: s.module.client, SupportedSigningAlgs: []string{oidc.RS256}, SkipExpiryCheck: true})
+		}
+	})
+	return true
+}
+
+// unavailableMessage is what the JSON sign-in routes say while Keycloak has not been reached.
+const unavailableMessage = "portal sign-in is not available right now; try again shortly"
+
+// needProvider holds a route back with "unavailable" until Keycloak has been reached. Browser routes
+// go to the sign-in page, which explains it (sso_error=failed); the others answer 503.
+func (s *SSO) needProvider(browser bool) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		if s.ready() {
+			return c.Next()
+		}
+		if browser {
+			return s.fail(c, "failed")
+		}
+		c.Set(fiber.HeaderRetryAfter, "30")
+		return response.Error(c, fiber.StatusServiceUnavailable, unavailableMessage, nil)
+	}
 }
 
 // validSSOURL accepts HTTPS, or plain HTTP on the local machine for development.
@@ -149,16 +189,17 @@ func (s *SSO) Register(app *fiber.App) {
 		c.Set("Referrer-Policy", "no-referrer")
 		return c.Next()
 	})
-	g.Get("/start", s.start)
-	g.Get("/callback", s.callback)
-	g.Post("/exchange", authRateLimit(true), s.exchange)
+	g.Get("/start", s.needProvider(true), s.start)
+	g.Get("/callback", s.needProvider(true), s.callback)
+	// The exchange only rotates a CLIMS session, but it completes a sign-in that needed Keycloak.
+	g.Post("/exchange", authRateLimit(true), s.needProvider(false), s.exchange)
 	if s.backchannel != nil {
 		// Called by Keycloak itself, server to server: no Origin, no cookies.
-		g.Post("/backchannel-logout", s.backchannelLogout)
+		g.Post("/backchannel-logout", s.needProvider(false), s.backchannelLogout)
 	}
 	if s.module != nil {
 		// Called by the module inside the portal, from the portal's origin, with a bearer token.
-		g.Post(portalModuleRoute, authRateLimit(true), s.portalModuleSignIn)
+		g.Post(portalModuleRoute, authRateLimit(true), s.needProvider(false), s.portalModuleSignIn)
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,6 +44,8 @@ type testIdP struct {
 	// editIDToken, when set, changes the ID token's claims; signingKey, when set, signs it instead.
 	editIDToken func(jwt.MapClaims)
 	signingKey  *rsa.PrivateKey
+	// down, when set, makes discovery fail as if Keycloak could not be reached.
+	down atomic.Bool
 }
 
 func newTestIdP(t *testing.T) *testIdP {
@@ -54,6 +57,10 @@ func newTestIdP(t *testing.T) *testIdP {
 	idp := &testIdP{key: key}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		if idp.down.Load() {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		json.NewEncoder(w).Encode(map[string]any{
 			"issuer": idp.issuer, "authorization_endpoint": idp.issuer + "/authorize",
 			"token_endpoint": idp.issuer + "/token", "jwks_uri": idp.issuer + "/keys",
