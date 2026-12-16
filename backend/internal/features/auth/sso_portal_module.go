@@ -35,11 +35,10 @@ const (
 // ordinary CLIMS session for the linked account and returns it in the body, as a password login does.
 type portalModule struct {
 	verifier *oidc.IDTokenVerifier
-	// logoutVerifier accepts Keycloak's back-channel logout tokens for the module's client, so
-	// signing out of the portal also ends sessions the module started (sso_backchannel.go).
-	logoutVerifier *oidc.IDTokenVerifier
-	client         string
-	origins        []string
+	// client's back-channel logout tokens are accepted too, so signing out of the portal also ends
+	// sessions the module started (sso_backchannel.go).
+	client  string
+	origins []string
 }
 
 // EnablePortalModule turns on sign-in for the module hosted in the portal. clientID is the module's

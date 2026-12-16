@@ -17,6 +17,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"github.com/gofiber/fiber/v3"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/mohuganda/moh-sso-dashboard/backend/core/appauth/backchannel"
 )
 
 // backchannelStore records the logouts it is asked for and the sessions still live.
@@ -102,7 +103,7 @@ func (h *backchannelHarness) logoutToken(sid string, edit func(jwt.MapClaims)) s
 		"iss": h.issuer, "aud": "clims", "sub": "keycloak-user", "sid": sid, "typ": "Logout",
 		"iat": time.Now().Unix(), "exp": time.Now().Add(2 * time.Minute).Unix(),
 		"jti":    "logout-" + sid + "-" + time.Now().Format(time.RFC3339Nano),
-		"events": map[string]any{backchannelEvent: map[string]any{}},
+		"events": map[string]any{backchannel.Event: map[string]any{}},
 	}
 	if edit != nil {
 		edit(claims)
@@ -153,7 +154,7 @@ func TestBackchannelLogout(t *testing.T) {
 		cases := map[string]string{
 			"empty":         "",
 			"not a JWT":     "junk",
-			"wrong key":     h.sign(otherKey, jwt.MapClaims{"iss": h.issuer, "aud": "clims", "sid": "kc-1", "jti": "x", "iat": time.Now().Unix(), "events": map[string]any{backchannelEvent: map[string]any{}}}),
+			"wrong key":     h.sign(otherKey, jwt.MapClaims{"iss": h.issuer, "aud": "clims", "sid": "kc-1", "jti": "x", "iat": time.Now().Unix(), "events": map[string]any{backchannel.Event: map[string]any{}}}),
 			"other client":  h.logoutToken("kc-1", func(c jwt.MapClaims) { c["aud"] = "poesgo" }),
 			"other issuer":  h.logoutToken("kc-1", func(c jwt.MapClaims) { c["iss"] = "https://evil.example.org/realms/MoH" }),
 			"no event":      h.logoutToken("kc-1", func(c jwt.MapClaims) { delete(c, "events") }),
@@ -163,10 +164,10 @@ func TestBackchannelLogout(t *testing.T) {
 			"no sub or sid": h.logoutToken("kc-1", func(c jwt.MapClaims) { delete(c, "sub"); delete(c, "sid") }),
 			"no iat":        h.logoutToken("kc-1", func(c jwt.MapClaims) { delete(c, "iat") }),
 			"issued too long ago": h.logoutToken("kc-1", func(c jwt.MapClaims) {
-				c["iat"] = time.Now().Add(-logoutTokenMaxAge - time.Minute).Unix()
+				c["iat"] = time.Now().Add(-backchannel.MaxAge - time.Minute).Unix()
 			}),
 			"issued in the future": h.logoutToken("kc-1", func(c jwt.MapClaims) {
-				c["iat"] = time.Now().Add(logoutTokenSkew + time.Minute).Unix()
+				c["iat"] = time.Now().Add(backchannel.Skew + time.Minute).Unix()
 			}),
 		}
 		for name, token := range cases {
@@ -202,19 +203,6 @@ func TestBackchannelLogout(t *testing.T) {
 			t.Fatalf("retry: got HTTP %d, want 200", got)
 		}
 	})
-}
-
-func TestJTIStoreForgetsExpiredIDs(t *testing.T) {
-	now := time.Now()
-	j := newJTIStore()
-	j.now = func() time.Time { return now }
-	if !j.reserve("a", now.Add(time.Minute)) || j.reserve("a", now.Add(time.Minute)) {
-		t.Fatal("reserve did not record the id")
-	}
-	now = now.Add(2 * time.Minute)
-	if !j.reserve("b", now.Add(time.Minute)) || len(j.seen) != 1 {
-		t.Fatalf("expired ids kept: %v", j.seen)
-	}
 }
 
 func TestBackchannelLogoutForThePortalModule(t *testing.T) {

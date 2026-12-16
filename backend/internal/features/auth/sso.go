@@ -54,10 +54,9 @@ type SSO struct {
 	oauth    oauth2.Config
 	verifier *oidc.IDTokenVerifier
 	accounts ssoAccounts
-	// logoutVerifier, backchannel and logoutJTIs serve OpenID back-channel logout (sso_backchannel.go).
+	// logoutVerifier and backchannel serve OpenID back-channel logout (sso_backchannel.go).
 	logoutVerifier *oidc.IDTokenVerifier
 	backchannel    backchannelAccounts
-	logoutJTIs     *jtiStore
 	jwtSecret      string
 	issuer, origin string
 	secure         bool
@@ -127,7 +126,6 @@ func NewSSO(ctx context.Context, issuer, clientID, secret, publicOrigin, jwtSecr
 	return &SSO{
 		source:      discoverProvider(ctx, issuer, "portal sign-in"),
 		backchannel: backchannel,
-		logoutJTIs:  newJTIStore(),
 		oauth: oauth2.Config{ClientID: clientID, ClientSecret: secret,
 			RedirectURL: publicOrigin + ssoPath + "/callback", Scopes: []string{oidc.ScopeOpenID}},
 		accounts: accounts, jwtSecret: jwtSecret, issuer: issuer, origin: publicOrigin, secure: origin.Scheme == "https",
@@ -146,11 +144,11 @@ func (s *SSO) ready() bool {
 		s.provider = provider
 		s.oauth.Endpoint = provider.Endpoint()
 		s.verifier = provider.Verifier(&oidc.Config{ClientID: clientID})
-		// A logout token need not carry exp; its iat is checked instead.
-		s.logoutVerifier = provider.Verifier(&oidc.Config{ClientID: clientID, SupportedSigningAlgs: []string{oidc.RS256}, SkipExpiryCheck: true})
+		// A logout token need not carry exp; backchannel checks its iat instead, and its audience
+		// against CLIMS's client and the portal module's.
+		s.logoutVerifier = provider.Verifier(&oidc.Config{SkipClientIDCheck: true, SupportedSigningAlgs: []string{oidc.RS256}, SkipExpiryCheck: true})
 		if s.module != nil {
 			s.module.verifier = provider.Verifier(&oidc.Config{ClientID: clientID, SupportedSigningAlgs: []string{oidc.RS256}})
-			s.module.logoutVerifier = provider.Verifier(&oidc.Config{ClientID: s.module.client, SupportedSigningAlgs: []string{oidc.RS256}, SkipExpiryCheck: true})
 		}
 	})
 	return true
@@ -195,7 +193,7 @@ func (s *SSO) Register(app *fiber.App) {
 	g.Post("/exchange", authRateLimit(true), s.needProvider(false), s.exchange)
 	if s.backchannel != nil {
 		// Called by Keycloak itself, server to server: no Origin, no cookies.
-		g.Post("/backchannel-logout", s.needProvider(false), s.backchannelLogout)
+		g.Post("/backchannel-logout", s.needProvider(false), s.backchannelLogout())
 	}
 	if s.module != nil {
 		// Called by the module inside the portal, from the portal's origin, with a bearer token.
