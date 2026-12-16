@@ -12,7 +12,7 @@ require (
 	github.com/golang-migrate/migrate/v4 v4.20.1
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.12.0
-	github.com/mohuganda/moh-sso-dashboard/backend/core v0.1.1-0.20261130134952-25dff9e1f115
+	github.com/mohuganda/moh-sso-dashboard/backend/core v0.2.0
 	github.com/spf13/viper v1.21.0
 	golang.org/x/crypto v0.58.0
 	golang.org/x/oauth2 v0.36.0
@@ -53,5 +53,3 @@ require (
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
 )
-
-replace github.com/mohuganda/moh-sso-dashboard/backend/core => ../../moh-sso-wt-coreauth/backend/core
