@@ -2,20 +2,16 @@ package auth
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/subtle"
-	"encoding/base64"
 	"errors"
 	"log/slog"
 	"net/url"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/gofiber/fiber/v3"
-	"github.com/jackc/pgx/v5"
+	"github.com/mohuganda/moh-sso-dashboard/backend/core/appauth/signin"
 	platform "github.com/mohuganda/moh-sso-dashboard/backend/core/platform/client"
 	"golang.org/x/oauth2"
 
@@ -38,14 +34,21 @@ const (
 	signInPath   = "/sign-in"
 )
 
+// ssoAccounts is what portal sign-in needs from the users repository. SignInAccount (signin.Accounts)
+// finds the linked account a sign-in may open; CreateOIDCSession repeats its checks under the
+// account's row lock when it starts the session.
 type ssoAccounts interface {
-	FindByOIDCIdentity(context.Context, string, string) (*users.User, error)
+	signin.Accounts
 	CreateOIDCSession(ctx context.Context, issuer, subject string, issuedAt *time.Time, userAgent, ip, oidcSessionID string) (users.IssuedSession, error)
 	RefreshSession(ctx context.Context, refreshToken, userAgent, ip string) (users.IssuedSession, error)
 	GetUserByID(context.Context, string) (*users.User, error)
 }
 
 // SSO signs portal users in to their linked CLIMS account.
+//
+// The portal's core module (appauth/signin) holds the flow's state, nonce and PKCE values and decides,
+// in signin.Gate, whether a verified ID token may open an account. CLIMS keeps the code exchange and
+// the ID token's verification (go-oidc), its sessions and the handoff to the SPA.
 //
 // The callback starts an ordinary CLIMS session and hands its refresh token to the browser in an
 // HttpOnly cookie that only the exchange endpoint receives. The SPA then calls the exchange, which
@@ -61,7 +64,7 @@ type SSO struct {
 	issuer, origin string
 	secure         bool
 	// portal, when set, is asked at sign-in whether the person may use CLIMS right now.
-	portal portalAccess
+	portal signin.PortalAccess
 	// provider and module serve sign-in for the module hosted in the portal (sso_portal_module.go).
 	provider *oidc.Provider
 	module   *portalModule
@@ -71,28 +74,22 @@ type SSO struct {
 	discovery sync.Once
 }
 
-// portalAccess is the platform client's access check: the portal's current decision for a signed-in
-// person, made with their own access token.
-type portalAccess interface {
-	Access(ctx context.Context, userToken, clientID string) (platform.UserAccess, error)
-}
-
-// platformScope is the scope the portal's access check needs in the person's access token. The
-// Keycloak client must offer it (as a default or optional client scope) with the platform audience.
-const platformScope = "identity:read"
-
 // UsePortalAccess makes sign-in also check the portal's current decision. The ID token's role says
 // what the person held when Keycloak signed them in; the portal knows whether CLIMS or their access
 // has since been suspended or removed, so it is asked as well, and sign-in fails closed when the
 // portal cannot answer.
-func (s *SSO) UsePortalAccess(portal portalAccess) {
+//
+// The person's access token must carry signin.PortalScope: the Keycloak client must offer it (as a
+// default or optional client scope) with the platform audience.
+func (s *SSO) UsePortalAccess(portal signin.PortalAccess) {
 	s.portal = portal
-	if !slices.Contains(s.oauth.Scopes, platformScope) {
-		s.oauth.Scopes = append(s.oauth.Scopes, platformScope)
+	if !slices.Contains(s.oauth.Scopes, signin.PortalScope) {
+		s.oauth.Scopes = append(s.oauth.Scopes, signin.PortalScope)
 	}
 }
 
-// checkPortalAccess returns the refusal reason for a sign-in the portal does not allow, or "" when
+// checkPortalAccess is the portal module's (sso_portal_module.go) portal check; the callback's is in
+// signin.Gate. It returns the refusal reason for a sign-in the portal does not allow, or "" when
 // it does. A portal refusal is "denied"; an outage or unexpected answer is "failed", never a pass.
 func (s *SSO) checkPortalAccess(ctx context.Context, accessToken, subject string) string {
 	if s.portal == nil {
@@ -212,15 +209,9 @@ func (s *SSO) cookie(c fiber.Ctx, name, value, path string, maxAge int) {
 }
 
 func (s *SSO) start(c fiber.Ctx) error {
-	state, nonce, verifier := newFlowValue(), newFlowValue(), oauth2.GenerateVerifier()
-	s.cookie(c, flowCookie, state+"."+nonce+"."+verifier, ssoPath, 300)
-	return c.Redirect().To(s.oauth.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)))
-}
-
-func newFlowValue() string {
-	var b [32]byte
-	rand.Read(b[:])
-	return base64.RawURLEncoding.EncodeToString(b[:])
+	flow := signin.NewFlow()
+	s.cookie(c, flowCookie, flow.String(), ssoPath, signin.FlowMaxAge)
+	return c.Redirect().To(signin.AuthorizationURL(s.oauth.Endpoint.AuthURL, s.oauth.ClientID, s.oauth.RedirectURL, s.oauth.Scopes, flow))
 }
 
 // fail sends the browser to the sign-in page, which explains the reason without exposing details.
@@ -229,22 +220,21 @@ func (s *SSO) fail(c fiber.Ctx, reason string) error {
 }
 
 func (s *SSO) callback(c fiber.Ctx) error {
-	flow := strings.Split(c.Cookies(flowCookie), ".")
+	flow, flowErr := signin.ParseFlow(c.Cookies(flowCookie))
 	s.cookie(c, flowCookie, "", ssoPath, -1)
 	code := c.Query("code")
-	if len(flow) != 3 || flow[0] == "" || flow[1] == "" || flow[2] == "" || code == "" || c.Query("error") != "" ||
-		subtle.ConstantTimeCompare([]byte(flow[0]), []byte(c.Query("state"))) != 1 {
+	if flowErr != nil || code == "" || c.Query("error") != "" || !flow.MatchState(c.Query("state")) {
 		return s.fail(c, "invalid")
 	}
 	ctx, cancel := context.WithTimeout(c.Context(), 10*time.Second)
 	defer cancel()
-	token, err := s.oauth.Exchange(ctx, code, oauth2.VerifierOption(flow[2]))
+	token, err := s.oauth.Exchange(ctx, code, oauth2.VerifierOption(flow.Verifier))
 	if err != nil {
 		return s.fail(c, "failed")
 	}
 	raw, _ := token.Extra("id_token").(string)
 	id, err := s.verifier.Verify(ctx, raw)
-	if err != nil || id.Subject == "" || id.Nonce != flow[1] {
+	if err != nil {
 		return s.fail(c, "invalid")
 	}
 	var claims struct {
@@ -252,25 +242,17 @@ func (s *SSO) callback(c fiber.Ctx) error {
 		AuthorizedParty string   `json:"azp"`
 		SessionID       string   `json:"sid"`
 	}
-	if err := id.Claims(&claims); err != nil ||
-		(claims.AuthorizedParty != "" && claims.AuthorizedParty != s.oauth.ClientID) ||
-		(len(id.Audience) > 1 && claims.AuthorizedParty != s.oauth.ClientID) ||
-		!slices.Contains(claims.Roles, accessRole) {
-		return s.fail(c, "denied")
+	if err := id.Claims(&claims); err != nil {
+		return s.fail(c, "invalid")
 	}
-	if reason := s.checkPortalAccess(ctx, token.AccessToken, id.Subject); reason != "" {
-		return s.fail(c, reason)
-	}
-	// Only the link the reconciler recorded opens an account; email is never a fallback.
-	user, err := s.accounts.FindByOIDCIdentity(ctx, s.issuer, id.Subject)
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		return s.fail(c, "unavailable")
-	case err != nil:
-		return s.fail(c, "failed")
-	}
-	if !signInEligible(user) {
-		return s.fail(c, "unavailable")
+	// The nonce, audience, access role, the portal's current decision, and the linked, eligible,
+	// unrevoked account. Only the link the reconciler recorded opens an account; email is never a
+	// fallback.
+	if _, refusal := s.gate().Admit(ctx, flow, signin.IDToken{
+		Issuer: id.Issuer, Subject: id.Subject, Audience: id.Audience, AuthorizedParty: claims.AuthorizedParty,
+		Nonce: id.Nonce, SessionID: claims.SessionID, IssuedAt: id.IssuedAt, Roles: claims.Roles,
+	}, token.AccessToken); refusal != "" {
+		return s.fail(c, string(refusal))
 	}
 	// Re-checks the link and eligibility under the account lock, and refuses a token issued at or
 	// before the account's last identity-sync revoke, so a sign-in that straddles the revoke does not
@@ -288,10 +270,13 @@ func (s *SSO) callback(c fiber.Ctx) error {
 	return c.Redirect().To(s.origin + completePath)
 }
 
-// signInEligible is the rule identity sync uses to offer accounts for linking: active, with at least
-// one role. The portal callback and the test probe start sessions only for these accounts.
-func signInEligible(user *users.User) bool {
-	return user != nil && user.Status == "active" && len(user.Roles) > 0
+// gate is the core sign-in decision for CLIMS: its client, the fixed clims_access role (the role
+// claim is clims_roles whatever OIDC_CLIENT_ID is), the linked accounts, and the portal's live access
+// decision when PORTAL_ORIGIN is set. A refusal's reason is the sign-in page's sso_error.
+func (s *SSO) gate() signin.Gate {
+	return signin.Gate{Issuer: s.issuer, ClientID: s.oauth.ClientID, AccessRole: accessRole,
+		Accounts: s.accounts, Portal: s.portal,
+		OnError: func(err error) { slog.Warn("portal sign-in check failed", "err", err) }}
 }
 
 // exchange gives the SPA the session the callback started, in the same shape as a password login.

@@ -24,6 +24,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/mohuganda/moh-sso-dashboard/backend/core/appauth/signin"
 
 	"clims-backend/internal/features/rbac"
 	"clims-backend/internal/features/users"
@@ -130,6 +131,13 @@ func (p *testIdP) serviceToken(t *testing.T, edit func(jwt.MapClaims)) string {
 	return p.sign(t, p.key, claims)
 }
 
+// randomToken is an unguessable refresh token for the fakes.
+func randomToken() string {
+	var b [32]byte
+	_, _ = rand.Read(b[:])
+	return base64.RawURLEncoding.EncodeToString(b[:])
+}
+
 type fakeSession struct {
 	userID, refresh string
 	revoked         bool
@@ -144,9 +152,9 @@ type fakeAccounts struct {
 	// revokedAt is when identity sync last revoked each account's sessions, by user ID.
 	revokedAt map[string]time.Time
 	failList  bool
-	// afterFind, when set, runs after FindByOIDCIdentity returns, outside the lock: a test uses it to
-	// revoke while a sign-in is between the account lookup and creating its session.
-	afterFind func()
+	// afterSignInAccount, when set, runs after SignInAccount returns, outside the lock: a test uses it
+	// to revoke while a sign-in is between the account lookup and creating its session.
+	afterSignInAccount func()
 }
 
 func newFakeAccounts() *fakeAccounts {
@@ -233,16 +241,25 @@ func (f *fakeAccounts) RevokeOIDCSessions(_ context.Context, _, subject string) 
 	return n, nil
 }
 
-func (f *fakeAccounts) FindByOIDCIdentity(_ context.Context, _, subject string) (*users.User, error) {
-	if f.afterFind != nil {
-		defer f.afterFind()
+// SignInAccount models the repository's signin.Accounts: linked, eligible, and not revoked at or after
+// issuedAt.
+func (f *fakeAccounts) SignInAccount(_ context.Context, _, subject string, issuedAt time.Time) (string, error) {
+	if f.afterSignInAccount != nil {
+		defer f.afterSignInAccount()
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if id, ok := f.links[subject]; ok {
-		return f.users[id], nil
+	id, ok := f.links[subject]
+	switch {
+	case !ok:
+		return "", signin.ErrNotLinked
+	case !f.eligible(f.users[id]):
+		return "", signin.ErrIneligible
 	}
-	return nil, pgx.ErrNoRows
+	if revoked, ok := f.revokedAt[id]; ok && !revoked.Before(issuedAt) {
+		return "", signin.ErrRevoked
+	}
+	return id, nil
 }
 
 // CreateOIDCSession models the repository: the linked account must be eligible, and a token issued at
@@ -261,7 +278,7 @@ func (f *fakeAccounts) CreateOIDCSession(_ context.Context, _, subject string, i
 	if revoked, ok := f.revokedAt[userID]; ok && !revoked.Before(at) {
 		return users.IssuedSession{}, users.ErrSignInRevoked
 	}
-	id, refresh := uuid.NewString(), newFlowValue()
+	id, refresh := uuid.NewString(), randomToken()
 	f.sessions[id] = &fakeSession{userID: userID, refresh: refresh}
 	return users.IssuedSession{ID: id, UserID: userID, RefreshToken: refresh, ExpiresAt: time.Now().Add(time.Hour)}, nil
 }
@@ -274,7 +291,7 @@ func (f *fakeAccounts) RefreshSession(_ context.Context, token, _, _ string) (us
 			if s.revoked {
 				return users.IssuedSession{}, users.ErrRefreshInvalid
 			}
-			s.refresh = newFlowValue()
+			s.refresh = randomToken()
 			return users.IssuedSession{ID: id, UserID: s.userID, RefreshToken: s.refresh, ExpiresAt: time.Now().Add(time.Hour)}, nil
 		}
 	}

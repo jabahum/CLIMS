@@ -113,7 +113,7 @@ func TestPortalSignInRequirements(t *testing.T) {
 			idp.editIDToken = func(c jwt.MapClaims) { c["exp"] = time.Now().Add(-10 * time.Minute).Unix() }
 		}},
 		{name: "unverifiable signature", reason: "invalid", setup: func() { idp.signingKey = otherKey }},
-		{name: "token for another client", reason: "denied", setup: func() {
+		{name: "token for another client", reason: "invalid", setup: func() {
 			idp.editIDToken = func(c jwt.MapClaims) { c["aud"], c["azp"] = []string{"clims", "poesgo"}, "poesgo" }
 		}},
 	}
@@ -185,7 +185,7 @@ func TestSignInStraddlingRevokeLeavesNoSession(t *testing.T) {
 	h.idp.editIDToken = func(c jwt.MapClaims) { c["iat"] = time.Now().Add(-2 * time.Second).Unix() }
 
 	revoked := false
-	h.repo.afterFind = func() {
+	h.repo.afterSignInAccount = func() {
 		if !revoked {
 			revoked = true
 			h.do("POST", "/sessions/revoke", h.token, h.identity("portal-user"), 204)

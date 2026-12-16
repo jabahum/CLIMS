@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/mohuganda/moh-sso-dashboard/backend/core/appauth/signin"
 )
 
 var (
@@ -143,6 +144,33 @@ func (r *Repository) revokeOIDCSessions(ctx context.Context, issuer, subject, so
 	})
 	return ended, err
 }
+
+// SignInAccount implements signin.Accounts for portal sign-in: it returns the account linked to
+// issuer and subject when it may sign in (active, with a role), signin.ErrNotLinked when no account
+// is linked, signin.ErrIneligible when the linked account may not sign in, and signin.ErrRevoked when
+// issuedAt (the ID token's iat) is at or before the account's last session revocation. It only reads:
+// CreateOIDCSession repeats these checks under the account's row lock when it starts the session.
+func (r *Repository) SignInAccount(ctx context.Context, issuer, subject string, issuedAt time.Time) (string, error) {
+	var userID string
+	var eligible, revoked bool
+	err := r.DB.QueryRow(ctx, `SELECT u.id::text, (`+identitySyncEligible+`),
+			u.sessions_revoked_at IS NOT NULL AND u.sessions_revoked_at >= $3
+		FROM users u JOIN user_oidc_identities identity ON identity.user_id = u.id
+		WHERE identity.issuer = $1 AND identity.subject = $2`, issuer, subject, issuedAt).Scan(&userID, &eligible, &revoked)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return "", signin.ErrNotLinked
+	case err != nil:
+		return "", err
+	case !eligible:
+		return "", signin.ErrIneligible
+	case revoked:
+		return "", signin.ErrRevoked
+	}
+	return userID, nil
+}
+
+var _ signin.Accounts = (*Repository)(nil)
 
 // CreateOIDCSession starts a session for the eligible account linked to issuer and subject, as the
 // portal callback does after a verified sign-in. issuedAt is the ID token's iat. When the account's

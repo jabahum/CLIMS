@@ -16,7 +16,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"github.com/gofiber/fiber/v3"
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/jackc/pgx/v5"
+	"github.com/mohuganda/moh-sso-dashboard/backend/core/appauth/signin"
 
 	"clims-backend/internal/features/rbac"
 	"clims-backend/internal/features/users"
@@ -30,20 +30,28 @@ type ssoFixture struct {
 	oidcSID  string            // the Keycloak session id of the last sign-in
 }
 
-func (f *ssoFixture) FindByOIDCIdentity(_ context.Context, _, subject string) (*users.User, error) {
-	if subject != f.subject || f.user == nil {
-		return nil, pgx.ErrNoRows
+func (f *ssoFixture) SignInAccount(_ context.Context, _, subject string, _ time.Time) (string, error) {
+	switch {
+	case subject != f.subject || f.user == nil:
+		return "", signin.ErrNotLinked
+	case !f.eligible():
+		return "", signin.ErrIneligible
 	}
-	return f.user, nil
+	return f.user.ID, nil
+}
+
+// eligible is the repository's rule: an active account with at least one role.
+func (f *ssoFixture) eligible() bool {
+	return f.user != nil && f.user.Status == "active" && len(f.user.Roles) > 0
 }
 
 func (f *ssoFixture) CreateOIDCSession(_ context.Context, _, subject string, _ *time.Time, _, _, oidcSID string) (users.IssuedSession, error) {
-	if subject != f.subject || !signInEligible(f.user) {
+	if subject != f.subject || !f.eligible() {
 		return users.IssuedSession{}, users.ErrIdentityAccountIneligible
 	}
 	f.oidcSID = oidcSID
 	userID := f.user.ID
-	token := newFlowValue()
+	token := randomToken()
 	f.sessions[token] = userID
 	return users.IssuedSession{ID: "session-1", UserID: userID, RefreshToken: token, ExpiresAt: time.Now().Add(time.Hour)}, nil
 }
@@ -54,7 +62,7 @@ func (f *ssoFixture) RefreshSession(_ context.Context, token, _, _ string) (user
 		return users.IssuedSession{}, users.ErrRefreshInvalid
 	}
 	delete(f.sessions, token)
-	next := newFlowValue()
+	next := randomToken()
 	f.sessions[next] = userID
 	return users.IssuedSession{ID: "session-1", UserID: userID, RefreshToken: next, ExpiresAt: time.Now().Add(time.Hour)}, nil
 }

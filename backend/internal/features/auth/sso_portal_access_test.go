@@ -12,6 +12,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
+	"github.com/mohuganda/moh-sso-dashboard/backend/core/appauth/signin"
 	platform "github.com/mohuganda/moh-sso-dashboard/backend/core/platform/client"
 )
 
@@ -86,8 +87,8 @@ func TestPortalSignInChecksCurrentPortalAccess(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if scopes := strings.Fields(loc.Query().Get("scope")); !containsAll(scopes, "openid", platformScope) {
-			t.Fatalf("authorization request scopes %v, want openid and %s", scopes, platformScope)
+		if scopes := strings.Fields(loc.Query().Get("scope")); !containsAll(scopes, "openid", signin.PortalScope) {
+			t.Fatalf("authorization request scopes %v, want openid and %s", scopes, signin.PortalScope)
 		}
 		idp.nonce, idp.challenge = loc.Query().Get("nonce"), loc.Query().Get("code_challenge")
 		req := httptest.NewRequest("GET", origin+ssoPath+"/callback?code=c&state="+url.QueryEscape(loc.Query().Get("state")), nil)

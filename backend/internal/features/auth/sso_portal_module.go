@@ -10,7 +10,7 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/gofiber/fiber/v3"
-	"github.com/jackc/pgx/v5"
+	"github.com/mohuganda/moh-sso-dashboard/backend/core/appauth/signin"
 
 	"clims-backend/internal/features/users"
 	"clims-backend/internal/pkg/response"
@@ -101,16 +101,15 @@ func (s *SSO) portalModuleSignIn(c fiber.Ctx) error {
 		return response.Error(c, 503, moduleFailed, nil)
 	}
 	// As at the callback: only the link the reconciler recorded opens an account.
-	user, err := s.accounts.FindByOIDCIdentity(ctx, s.issuer, token.Subject)
+	_, err = s.accounts.SignInAccount(ctx, s.issuer, token.Subject, token.IssuedAt)
 	switch {
-	case errors.Is(err, pgx.ErrNoRows):
+	case errors.Is(err, signin.ErrNotLinked), errors.Is(err, signin.ErrIneligible):
 		return response.Error(c, 403, moduleNotLinked, nil)
+	case errors.Is(err, signin.ErrRevoked):
+		return response.Error(c, 403, moduleNoAccess, nil)
 	case err != nil:
 		slog.Warn("portal module sign-in: account lookup failed", "err", err)
 		return response.Error(c, 503, moduleFailed, nil)
-	}
-	if !signInEligible(user) {
-		return response.Error(c, 403, moduleNotLinked, nil)
 	}
 	session, err := s.accounts.CreateOIDCSession(ctx, s.issuer, token.Subject, &token.IssuedAt,
 		c.Get(fiber.HeaderUserAgent), c.IP(), claims.SessionID)

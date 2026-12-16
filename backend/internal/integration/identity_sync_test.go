@@ -19,6 +19,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/mohuganda/moh-sso-dashboard/backend/core/appauth/signin"
 )
 
 // TestIdentitySyncRepository checks the contract 1.1 queries against PostgreSQL: each account's
@@ -158,8 +159,9 @@ func TestIdentitySyncRepository(t *testing.T) {
 		}
 		// An ID token's iat has whole seconds; this one was issued before the revoke.
 		issued := time.Unix(time.Now().Unix(), 0)
-		if _, err := repo.FindByOIDCIdentity(ctx, issuer, subject); err != nil {
-			t.Fatal(err)
+		// The callback's account lookup (signin.Accounts) admits the token before the revoke...
+		if id, err := repo.SignInAccount(ctx, issuer, subject, issued); err != nil || id != account {
+			t.Fatalf("sign-in lookup before the revoke: %q %v", id, err)
 		}
 		if _, err := repo.RevokeOIDCSessions(ctx, issuer, subject); err != nil {
 			t.Fatal(err)
@@ -168,6 +170,10 @@ func TestIdentitySyncRepository(t *testing.T) {
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'user.sessions_revoked'
 			AND target_id = $1 AND details->>'source' = 'identity_sync'`, account).Scan(&audited); err != nil || audited != 1 {
 			t.Fatalf("identity sync revokes audited: %d %v", audited, err)
+		}
+		// ...and refuses it after, as the session's own transaction does.
+		if _, err := repo.SignInAccount(ctx, issuer, subject, issued); !errors.Is(err, signin.ErrRevoked) {
+			t.Fatalf("sign-in lookup with a token issued before the revoke: %v", err)
 		}
 		if _, err := repo.CreateOIDCSession(ctx, issuer, subject, &issued, "ua", "", ""); !errors.Is(err, users.ErrSignInRevoked) {
 			t.Fatalf("sign-in with a token issued before the revoke: %v", err)
@@ -213,6 +219,9 @@ func TestIdentitySyncRepository(t *testing.T) {
 			t.Fatal(err)
 		}
 		issued = time.Unix(time.Now().Unix(), 0)
+		if id, err := repo.SignInAccount(ctx, issuer, subject, issued); err != nil || id != account {
+			t.Fatalf("sign-in lookup after the revoke: %q %v", id, err)
+		}
 		session, err := repo.CreateOIDCSession(ctx, issuer, subject, &issued, "ua", "", "")
 		if err != nil || session.UserID != account || session.RefreshToken == "" {
 			t.Fatalf("sign-in after the revoke: %+v %v", session, err)
@@ -239,6 +248,14 @@ func TestIdentitySyncRepository(t *testing.T) {
 			if _, err := repo.CreateOIDCSession(ctx, issuer, s, &issued, "ua", "", ""); !errors.Is(err, users.ErrIdentityAccountIneligible) {
 				t.Fatalf("sign-in for %q: %v", s, err)
 			}
+		}
+		for s, want := range map[string]error{"never-linked": signin.ErrNotLinked, "subject-disabled": signin.ErrIneligible} {
+			if _, err := repo.SignInAccount(ctx, issuer, s, issued); !errors.Is(err, want) {
+				t.Fatalf("sign-in lookup for %q: %v, want %v", s, err, want)
+			}
+		}
+		if _, err := repo.SignInAccount(ctx, otherIssuer, subject, issued); !errors.Is(err, signin.ErrNotLinked) {
+			t.Fatalf("sign-in lookup for another issuer: %v", err)
 		}
 		if _, err := repo.CreateOIDCSession(ctx, otherIssuer, subject, &issued, "ua", "", ""); !errors.Is(err, users.ErrIdentityAccountIneligible) {
 			t.Fatalf("sign-in for another issuer: %v", err)
