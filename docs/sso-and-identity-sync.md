@@ -245,10 +245,22 @@ dashboard's network and, if the proxy allows it, not from the internet.
 The dashboard's `make -C infra identity-sync-e2e-test` runs CLIMS, Poesgo,
 Keycloak and the dashboard together and is the reference end-to-end check.
 
-Code lives in `backend/internal/features/auth/sso.go` (sign-in and handoff)
-and `identity_sync.go` (dashboard API), wired up in
+The rules themselves come from the portal's core module
+(`github.com/mohuganda/moh-sso-dashboard/backend/core`): `appauth/signin` for
+sign-in, `appauth/backchannel` for back-channel logout and
+`identitysync/adapter` for the dashboard API. The portal's
+[core flows](https://github.com/mohuganda/moh-sso-dashboard/blob/main/docs/integrations/core-flows.md)
+page describes each one step by step. CLIMS's side lives in
+`backend/internal/features/auth/`: `sso.go` (sign-in routes, code exchange,
+session and handoff), `sso_backchannel.go` (ending sessions on logout),
+`sso_portal_module.go` (sign-in inside the portal) and `identity_sync.go`
+(accounts, links, revoke and the test probe for the dashboard API), wired up in
 `backend/cmd/server/main.go`. Configuration is read in
 `backend/internal/config/config.go`.
+
+`make identity-sync-conformance` runs the portal's identity-sync conformance
+suite against CLIMS without the dashboard's stack; it needs only
+`TEST_DATABASE_URL` (see the [runbook](../infra/sso/README.md#identity-sync-contract-11)).
 
 ## 8. Troubleshooting
 
@@ -262,9 +274,9 @@ For step-by-step diagnosis in production, and for creating or rebuilding the
 | CLIMS refuses to start with `IDENTITY_SYNC_TEST_PROBE`                                              | It is set while `APP_ENV` is unset or `production`, has a value other than `1`, or `IDENTITY_SYNC_CLIENT_ID` is empty                                       |
 | Signing out of the portal leaves CLIMS signed in                                                    | No Backchannel logout URL on `clims`, Keycloak can't reach it, or (400) wrong `OIDC_ISSUER` or clocks over a minute apart                                   |
 | Keycloak shows "Invalid redirect uri"                                                               | The `clims` redirect URI doesn't exactly match `<OIDC_PUBLIC_ORIGIN>/api/v1/auth/sso/callback`                                                              |
-| Sign-in page shows `sso_error=denied`                                                               | No `clims_access`, token issued to another client, or access removed (revoke) after the token was issued                                                    |
+| Sign-in page shows `sso_error=denied`                                                               | No `clims_access`, the portal refused, or access removed (revoke) after the token was issued                                                                |
 | `sso_error=unavailable`                                                                             | Identity not linked, or the linked account is disabled or has no role                                                                                       |
-| `sso_error=invalid`                                                                                 | Stale tab, or sign-in not started from the portal                                                                                                           |
+| `sso_error=invalid`                                                                                 | Stale tab, sign-in not started from the portal, or a token issued to another client                                                                         |
 | `sso_error=failed`                                                                                  | Keycloak or the database unreachable, or a wrong `OIDC_CLIENT_SECRET`                                                                                       |
 | `sso_error=expired`                                                                                 | Handoff older than 60 seconds or already used                                                                                                               |
 | Identity-sync returns 404 for every path                                                            | `IDENTITY_SYNC_CLIENT_ID` is empty, so the routes are off                                                                                                   |

@@ -52,15 +52,37 @@ CLIMS offers password sign-in only.
 | `IDENTITY_SYNC_TEST_PROBE` | Leave unset. `1` adds the conformance suite's session probe; test environments only.                                                                                                                                   |
 | `APP_ENV`                  | `production` (the default when unset), `development` or `test`. The backend refuses to start when `IDENTITY_SYNC_TEST_PROBE` is set unless `APP_ENV` is `development` or `test`.                                       |
 
+### Rules from the portal core
+
+The rules for portal sign-in, back-channel logout and identity sync are not
+written in CLIMS. They come from the portal's Go core module
+(`github.com/mohuganda/moh-sso-dashboard/backend/core`), which every connected
+application shares:
+
+| Flow                | Core package           | CLIMS code (`backend/internal/features/auth/`)                                         |
+| ------------------- | ---------------------- | -------------------------------------------------------------------------------------- |
+| Portal sign-in      | `appauth/signin`       | `sso.go`: the routes, code exchange, ID-token signature (go-oidc), session, handoff    |
+| Back-channel logout | `appauth/backchannel`  | `sso_backchannel.go`: logout-token signature (go-oidc), ending sessions by `sid`/`sub` |
+| Identity sync       | `identitysync/adapter` | `identity_sync.go`: token signature (go-oidc), accounts, links, revoke, test probe     |
+
+Core decides what is checked, in which order, and what each refusal and status
+code is; CLIMS supplies its accounts, sessions and token signature checks. What
+core does, step by step, is in the portal's
+[core flows](https://github.com/mohuganda/moh-sso-dashboard/blob/main/docs/integrations/core-flows.md) page. `make identity-sync-conformance` runs the portal's
+identity-sync conformance suite against CLIMS (see
+[Identity sync](#identity-sync-contract-11)).
+
 The portal tile opens `/api/v1/auth/sso/start`. The flow is:
 
 1. `GET /api/v1/auth/sso/start` stores state, nonce and a PKCE verifier in a
    short-lived cookie and redirects to Keycloak.
 2. `GET /api/v1/auth/sso/callback` exchanges the code and verifies the ID
-   token, its nonce and `azp`, and requires `clims_access` in `clims_roles`. It
-   then looks up the account by the linked issuer and subject. Email is never
-   used to find an account. The account must be active and hold at least one
-   CLIMS role, the same rule identity sync uses.
+   token's signature, issuer, audience and expiry. Core's `signin.Gate` then
+   checks its nonce, `aud` and `azp`, requires `clims_access` in `clims_roles`,
+   asks the portal when `PORTAL_ORIGIN` is set, and looks up the account by the
+   linked issuer and subject. Email is never used to find an account. The
+   account must be active and hold at least one CLIMS role, the same rule
+   identity sync uses.
 3. The callback starts an ordinary CLIMS session and hands its refresh token to
    the browser in an HttpOnly cookie scoped to `/api/v1/auth/sso/exchange`
    that lasts 60 seconds. It redirects to `/sso/complete`.
@@ -74,13 +96,13 @@ assignment, because the session belongs to their existing account.
 When sign-in is refused, the callback redirects to
 `/sign-in?sso_error=<reason>` and the sign-in page explains it:
 
-| Reason        | Cause                                                                                                                              |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `denied`      | No `clims_access` role in the token, the token was issued to another client, or access was removed after the token was issued      |
-| `unavailable` | No account link for this Keycloak user, or the linked account is disabled or has no role                                           |
-| `invalid`     | Missing or mismatched state, nonce or ID token. Usually a stale tab or a sign-in that was started somewhere other than the portal. |
-| `failed`      | Keycloak or the database could not be reached                                                                                      |
-| `expired`     | The handoff was older than 60 seconds or had already been used                                                                     |
+| Reason        | Cause                                                                                                                                                                                 |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `denied`      | No `clims_access` role in the token, the portal refused, or access was removed after the token was issued                                                                             |
+| `unavailable` | No account link for this Keycloak user, or the linked account is disabled or has no role                                                                                              |
+| `invalid`     | Missing or mismatched state, nonce or ID token, or a token issued to another client (`aud`/`azp`). Usually a stale tab or a sign-in that was started somewhere other than the portal. |
+| `failed`      | Keycloak or the database could not be reached                                                                                                                                         |
+| `expired`     | The handoff was older than 60 seconds or had already been used                                                                                                                        |
 
 Signing out of CLIMS ends the CLIMS session only; the Keycloak session stays.
 
@@ -105,11 +127,12 @@ In Keycloak, **Clients → `clims` → Settings → Logout settings**:
 `clims.keycloak-client.json` already carries these settings. Keycloak must
 reach that URL from its own server. CLIMS needs no new environment setting.
 
-CLIMS checks:
+CLIMS checks the signature against the realm's keys; core's
+`appauth/backchannel` checks the rest:
 
-- that the token is signed by the realm, issued by `OIDC_ISSUER` for `OIDC_CLIENT_ID`, and issued within the last 5 minutes;
+- that the token is issued by `OIDC_ISSUER` for `OIDC_CLIENT_ID` (or the portal module's client), and issued within the last 5 minutes;
 - that it carries the back-channel logout event and a `jti`, and has no `nonce`;
-- that its `jti` hasn't been used before.
+- that its `jti` hasn't been used before (remembered per process).
 
 It answers 200, 400 (`invalid_request`) or 500. It matches the token's `sid`
 against the Keycloak session id saved with each portal sign-in
@@ -189,6 +212,18 @@ ID (`OIDC_CLIENT_ID`, or `clims` when that is unset), with `azp` equal to
 on that same client. A token that is missing, badly signed, expired, from another
 issuer or for another audience gets 401. A valid token that fails any of the
 other checks gets 403.
+
+Core's `identitysync/adapter` serves these routes: it checks every token
+except its signature, validates each request and writes each response (always
+`Cache-Control: no-store`; errors as `{"error": {"code", "message"}}`). CLIMS
+answers a database failure with 503 and `Retry-After: 5`, so the dashboard
+retries.
+
+`make identity-sync-conformance` runs the portal's conformance suite (47 checks
+of contract 1.1, the probe included) against these routes over HTTPS, with a
+local stand-in for Keycloak and a throwaway PostgreSQL database
+(`TEST_DATABASE_URL`). CI runs it on every change. The browser sign-in and the
+dashboard's real calls are covered by the dashboard's end-to-end stack.
 
 | Endpoint                      | Purpose                                                                                                                                                                                                                                              |
 | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

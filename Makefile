@@ -65,6 +65,7 @@ help:
 	@echo "  General:"
 	@echo "    make clean           - Remove build binaries and artifacts"
 	@echo "    make test            - Run backend tests"
+	@echo "    make identity-sync-conformance - Run the portal's identity-sync conformance suite (needs TEST_DATABASE_URL)"
 	@echo "    make lint            - Run Go, web, mobile, and Python linters"
 	@echo "    make format          - Format Go, Python, web/mobile, and documentation"
 	@echo "    make format-check    - Check formatting without modifying files"
@@ -157,13 +158,19 @@ migrate-create: export MIGRATION_NAME = $(NAME)
 migrate-create:
 	$(PYTHON) scripts/create_migration.py
 
-.PHONY: create-admin test-integration
+.PHONY: create-admin test-integration identity-sync-conformance
 create-admin:
 	set -a; eval "$$(tr -d '\r' < $(ENV_FILE))"; set +a; cd backend && go run ./cmd/create-admin
 
 test-integration:
 	@test -n "$(TEST_DATABASE_URL)" || (echo "Set TEST_DATABASE_URL to an isolated PostgreSQL server with CREATE DATABASE permission"; exit 1)
 	cd backend && go test -count=1 ./internal/integration
+
+# The portal core's identity-sync conformance suite (contract 1.1, probe included) against CLIMS's real
+# routes over HTTPS, with a local Keycloak stand-in. It needs only PostgreSQL, not the portal's stack.
+identity-sync-conformance:
+	@test -n "$(TEST_DATABASE_URL)" || (echo "Set TEST_DATABASE_URL to an isolated PostgreSQL server with CREATE DATABASE permission"; exit 1)
+	cd backend && go test -count=1 -v -run '^TestIdentitySyncConformance$$' ./internal/integration
 
 .PHONY: docs-check
 docs-check:

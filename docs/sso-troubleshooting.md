@@ -14,14 +14,17 @@ returns.
 
 A failed portal sign-in lands on `/sign-in?sso_error=<code>`. The code says
 which step of `GET /api/v1/auth/sso/callback`
-(`backend/internal/features/auth/sso.go`) refused, so start there.
+(`backend/internal/features/auth/sso.go`, with the checks from the portal
+core's `appauth/signin`, see its
+[core flows](https://github.com/mohuganda/moh-sso-dashboard/blob/main/docs/integrations/core-flows.md#1-sign-in))
+refused, so start there.
 
 | Code          | Message on the sign-in page                                  | Step that refused                                                                 | Go to                         |
 | ------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------- | ----------------------------- |
 | `failed`      | Portal sign-in is not available right now                    | Exchanging the code with Keycloak, or a database error                            | [§3](#3-sso_errorfailed)      |
-| `denied`      | Your portal account does not have access to CLIMS            | The ID token has no `clims_access` in `clims_roles`, or `azp` is wrong            | [§4](#4-sso_errordenied)      |
+| `denied`      | Your portal account does not have access to CLIMS            | The ID token has no `clims_access` in `clims_roles`, or the portal refused        | [§4](#4-sso_errordenied)      |
 | `unavailable` | Your portal account is not linked to an active CLIMS account | No account link for this Keycloak user, or the account is inactive or has no role | [§5](#5-sso_errorunavailable) |
-| `invalid`     | Portal sign-in could not be verified                         | Missing or mismatched state, nonce or ID token                                    | [§6](#6-other-symptoms)       |
+| `invalid`     | Portal sign-in could not be verified                         | Missing or mismatched state, nonce or ID token, or `aud`/`azp` for another client | [§6](#6-other-symptoms)       |
 | `expired`     | Portal sign-in took too long or was already used             | The 60-second handoff cookie was used or expired                                  | [§6](#6-other-symptoms)       |
 
 The codes follow the order of the checks, so fixing one often reveals the next.
@@ -104,9 +107,8 @@ it into tokens, or the database failed while finding the account.
 
 ## 4. `sso_error=denied`
 
-The token exchange worked, but the ID token does not grant CLIMS access, the
-token was issued to another client, or the user's access was revoked through
-identity sync after the token was issued. With `PORTAL_ORIGIN` set, it can also
+The token exchange worked, but the ID token does not grant CLIMS access, or
+the user's access was revoked through identity sync after the token was issued. With `PORTAL_ORIGIN` set, it can also
 be the portal refusing the person now: CLIMS is suspended or disabled in the
 portal, the person no longer holds `clims_access` there, or their access token
 lacks the `identity:read` scope, the `moh-platform-api` audience, the `roles` scope (no application roles in the token: 403) or the `basic` scope (no `sub` in introspection: 401) (see
@@ -131,9 +133,7 @@ lacks the `identity:read` scope, the `moh-platform-api` audience, the `roles` sc
    the user doesn't hold it. Clients → `clims` → Roles → `clims_access` must
    exist; Users (or the pilot group) → Role mapping → Assign role → filter by
    clients → `clims` `clims_access`.
-4. `azp` is not `clims`: the user launched another client. Check the portal
-   tile's launch URL is `https://<clims-host>/api/v1/auth/sso/start`.
-5. Sign out of the portal so Keycloak issues a fresh token, then try again.
+4. Sign out of the portal so Keycloak issues a fresh token, then try again.
 
 ## 5. `sso_error=unavailable`
 
@@ -152,7 +152,7 @@ links point at the Keycloak user (issuer and subject), not at the client.
 
 | Symptom                                                                 | Cause and fix                                                                                                                                                                                                                                                                                                                                           |
 | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sso_error=invalid`                                                     | Stale tab, back button, or sign-in not started from the portal tile. Open CLIMS from the portal again                                                                                                                                                                                                                                                   |
+| `sso_error=invalid`                                                     | Stale tab, back button, or sign-in not started from the portal tile. Open CLIMS from the portal again. If it persists, the ID token's `aud` or `azp` names another client: check the portal tile's launch URL is `https://<clims-host>/api/v1/auth/sso/start`                                                                                           |
 | `sso_error=expired`                                                     | The handoff took longer than 60 seconds or was reused. Open CLIMS from the portal again                                                                                                                                                                                                                                                                 |
 | Keycloak shows "Invalid redirect uri"                                   | The `clims` client's Valid redirect URIs must contain exactly `<OIDC_PUBLIC_ORIGIN>/api/v1/auth/sso/callback`                                                                                                                                                                                                                                           |
 | CLIMS tile missing from the portal launcher                             | The user lacks `clims_access` (the client attribute `portal.accessRoles` gates the tile), or the client lost its `portal.*` and `ui.*` attributes. Common after the client was deleted; see [§7.2](#72-recover-after-the-clims-client-was-deleted)                                                                                                      |

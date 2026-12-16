@@ -173,6 +173,14 @@ Notable changes to CLIMS. The format follows [Keep a Changelog](https://keepacha
 
 ### Changed
 
+- **Portal sign-in, back-channel logout and identity sync follow the portal core.** Their rules now
+  come from the portal's Go core module (`appauth/signin`, `appauth/backchannel`,
+  `identitysync/adapter`) instead of CLIMS's own copies; see the portal's
+  [core flows](https://github.com/mohuganda/moh-sso-dashboard/blob/main/docs/integrations/core-flows.md).
+  Routes, cookies and refusal reasons stay. A sign-in whose ID token names another client (`aud` or
+  `azp`) is now refused as `invalid` rather than `denied`; identity-sync errors carry a `message` and
+  401/403 answers a `WWW-Authenticate` header. `make identity-sync-conformance`, also run in CI, runs
+  the portal's conformance suite against CLIMS without the portal's stack.
 - **NMS and JMS switch the warehouse dashboard and district orders to any district**, as MOH can.
   The District menu lists every district instead of only those that have ordered from the store, so
   a district with no order yet can be picked. A district with no orders says so, and the sidebar
