@@ -53,3 +53,5 @@ require (
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
 )
+
+replace github.com/mohuganda/moh-sso-dashboard/backend/core => ../../moh-sso-wt-coreauth/backend/core

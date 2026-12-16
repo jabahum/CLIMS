@@ -1,37 +1,38 @@
 package auth
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
-	"net/url"
-	"regexp"
-	"slices"
-	"strconv"
-	"strings"
+	"fmt"
+	"log/slog"
+	"net/http"
 	"sync"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/mohuganda/moh-sso-dashboard/backend/core/identitysync"
+	"github.com/mohuganda/moh-sso-dashboard/backend/core/identitysync/adapter"
 
 	"clims-backend/internal/features/audit"
 	"clims-backend/internal/features/users"
+	"clims-backend/internal/pkg/request"
 )
 
 // The MoH identity-sync contract, version 1.1. The MoH SSO Dashboard calls these endpoints to link
-// existing CLIMS accounts to Keycloak identities and to end their sessions when portal access is removed.
+// existing CLIMS accounts to Keycloak identities and to end their sessions when portal access is
+// removed. The portal's core module (identitysync/adapter) serves the contract: it authorizes each
+// call, validates requests and writes every response. CLIMS supplies the token signature check, its
+// accounts and its sessions, below. See
+// https://github.com/mohuganda/moh-sso-dashboard/blob/main/docs/integrations/core-flows.md.
 const (
-	identitySyncPath = "/api/v1/internal/identity-sync"
+	identitySyncPath = adapter.BasePath
 	// DefaultIdentitySyncAudience is CLIMS's Keycloak client ID when OIDC_CLIENT_ID is not set.
 	DefaultIdentitySyncAudience = "clims"
-	identitySyncRole            = "identity_sync"
-	maxIdentitySyncBody         = 4 << 10
 	// testSessionHeader carries the session token the test probe issued.
 	testSessionHeader = "X-Test-Session"
 )
@@ -43,7 +44,6 @@ type IdentitySyncAccounts interface {
 	RevokeOIDCSessions(ctx context.Context, issuer, subject string) (int64, error)
 
 	// The test session probe uses these to start and inspect real CLIMS sessions.
-	FindByOIDCIdentity(ctx context.Context, issuer, subject string) (*users.User, error)
 	CreateOIDCSession(ctx context.Context, issuer, subject string, issuedAt *time.Time, userAgent, ip, oidcSessionID string) (users.IssuedSession, error)
 	GetUserByID(ctx context.Context, id string) (*users.User, error)
 	SessionActive(ctx context.Context, userID, sessionID string) (bool, error)
@@ -60,7 +60,7 @@ type IdentitySyncConfig struct {
 	// ServiceClient is the dashboard's dedicated client, such as clims-identity-sync.
 	ServiceClient string
 	// TestProbe adds the session probe routes the conformance suite uses. Turn it on only in a test
-	// environment (IDENTITY_SYNC_TEST_PROBE=1); otherwise the routes do not exist.
+	// environment (config.IdentitySyncProbe decides); otherwise the routes do not exist.
 	TestProbe bool
 	// JWTSecret signs and checks the probe's session tokens, exactly as for a password login.
 	JWTSecret string
@@ -73,26 +73,53 @@ func RegisterIdentitySync(ctx context.Context, app *fiber.App, repo IdentitySync
 	if cfg.Audience == "" {
 		cfg.Audience = DefaultIdentitySyncAudience
 	}
-	u, err := url.Parse(cfg.Issuer)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
-		cfg.ServiceClient == "" || cfg.ServiceClient == cfg.Audience {
-		return errors.New("CLIMS identity sync requires an HTTPS issuer and a dedicated service client")
-	}
 	if cfg.TestProbe && cfg.JWTSecret == "" {
 		return errors.New("the identity-sync test probe needs the JWT secret")
 	}
-	s := &identitySync{repo: repo, cfg: cfg, source: discoverProvider(ctx, cfg.Issuer, "identity sync")}
-	group := app.Group(identitySyncPath, s.authorize)
-	group.Get("/", s.describe)
-	group.Get("/accounts", s.listAccounts)
-	group.Put("/accounts/:id/identity", s.link)
-	group.Post("/sessions/revoke", s.revokeSessions)
+	s := &identitySync{repo: repo, cfg: cfg}
+	var probe adapter.SessionProbe
 	if cfg.TestProbe {
-		group.Post("/test/sessions", s.probeCreate)
-		group.Get("/test/sessions/check", s.probeCheck)
+		probe = s
 	}
+	handler, err := adapter.New(adapter.Config{
+		Application: cfg.Audience, Issuer: cfg.Issuer, SyncClientID: cfg.ServiceClient,
+		AccountIDFormat: identitysync.AccountIDUUID,
+		Store:           s, Verifier: s, ProbeEnabled: cfg.TestProbe, Probe: probe,
+		OnError: func(r *http.Request, err error) {
+			// Database failures (unavailable) and an unreachable Keycloak are logged where they happen.
+			if !errors.Is(err, adapter.ErrUnavailable) {
+				slog.Error("identity sync", "method", r.Method, "path", r.URL.Path, "err", err)
+			}
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("CLIMS identity sync requires an HTTPS issuer and a dedicated service client: %w", err)
+	}
+	s.source = discoverProvider(ctx, cfg.Issuer, "identity sync")
+
+	serve := adaptor.HTTPHandlerWithContext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Run the adapter, and so the store, with the Fiber request's context: it carries the
+		// request's audit details and client address.
+		if ctx, ok := adaptor.LocalContextFromHTTPRequest(r); ok {
+			r = r.WithContext(ctx)
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	route := func(c fiber.Ctx) error {
+		// Audit entries name the service client, since no person signed in. The store writes them only
+		// after the adapter has authorized the call.
+		ctx := audit.AsSystemActor(c.Context(), "identity-sync:"+cfg.ServiceClient)
+		c.SetContext(context.WithValue(ctx, clientIPKey{}, c.IP()))
+		return serve(c)
+	}
+	app.All(identitySyncPath, route)
+	app.All(identitySyncPath+"/*", route)
 	return nil
 }
+
+// clientIPKey holds the request's client address (fiber.Ctx.IP, which honours trusted proxies), which
+// the probe records on its sessions as the callback does.
+type clientIPKey struct{}
 
 type identitySync struct {
 	repo   IdentitySyncAccounts
@@ -114,231 +141,161 @@ func (s *identitySync) verifier() *oidc.IDTokenVerifier {
 	return s.tokens
 }
 
-// syncError sends a contract status with the optional JSON error body. Messages never carry tokens
-// or other accounts' data.
-func syncError(c fiber.Ctx, status int, code string) error {
-	if status == fiber.StatusServiceUnavailable {
-		c.Set(fiber.HeaderRetryAfter, "5")
-	}
-	if code == "" {
-		return c.SendStatus(status)
-	}
-	return c.Status(status).JSON(fiber.Map{"error": fiber.Map{"code": code}})
-}
-
-// authorize applies the contract's token checks: 401 when the token is missing or fails signature,
-// issuer, lifetime or audience; 403 when it is valid but not the identity-sync client's; 503 while
-// CLIMS has not yet reached Keycloak to check tokens at all.
-func (s *identitySync) authorize(c fiber.Ctx) error {
-	c.Set(fiber.HeaderCacheControl, "no-store")
-	scheme, token, found := strings.Cut(c.Get(fiber.HeaderAuthorization), " ")
-	if !found || !strings.EqualFold(scheme, "Bearer") || token == "" {
-		return syncError(c, fiber.StatusUnauthorized, "")
-	}
+// VerifyAccessToken implements adapter.TokenVerifier: go-oidc checks the RS256 signature against the
+// realm's keys, the issuer, the expiry and that aud names CLIMS; the adapter checks the rest. It
+// answers adapter.ErrUnavailable (503) while CLIMS has not yet reached Keycloak.
+func (s *identitySync) VerifyAccessToken(ctx context.Context, raw string) (adapter.Claims, error) {
 	verifier := s.verifier()
 	if verifier == nil {
-		return syncError(c, fiber.StatusServiceUnavailable, "")
+		return adapter.Claims{}, adapter.ErrUnavailable
 	}
-	ctx, cancel := context.WithTimeout(c.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	verified, err := verifier.Verify(ctx, token)
+	token, err := verifier.Verify(ctx, raw)
 	if err != nil {
-		return syncError(c, fiber.StatusUnauthorized, "")
+		return adapter.Claims{}, err
 	}
 	var claims struct {
-		Type   string `json:"typ"`
-		Client string `json:"azp"`
-		Roles  map[string]struct {
+		Type      string `json:"typ"`
+		Client    string `json:"azp"`
+		NotBefore int64  `json:"nbf"`
+		Roles     map[string]struct {
 			Roles []string `json:"roles"`
 		} `json:"resource_access"`
 	}
-	if err := verified.Claims(&claims); err != nil || claims.Type != "Bearer" || claims.Client != s.cfg.ServiceClient ||
-		!slices.Contains(claims.Roles[s.cfg.Audience].Roles, identitySyncRole) {
-		return syncError(c, fiber.StatusForbidden, "")
+	if err := token.Claims(&claims); err != nil {
+		return adapter.Claims{}, err
 	}
-	// Audit entries name the service client, since no person signed in.
-	c.SetContext(audit.AsSystemActor(ctx, "identity-sync:"+s.cfg.ServiceClient))
-	return c.Next()
+	out := adapter.Claims{Issuer: token.Issuer, Audience: token.Audience, AuthorizedParty: claims.Client,
+		Type: claims.Type, ExpiresAt: token.Expiry, ResourceAccess: map[string][]string{}}
+	if claims.NotBefore != 0 {
+		out.NotBefore = time.Unix(claims.NotBefore, 0)
+	}
+	for client, access := range claims.Roles {
+		out.ResourceAccess[client] = access.Roles
+	}
+	return out, nil
 }
 
-func (s *identitySync) describe(c fiber.Ctx) error {
-	capabilities := []string{"accounts.list", "identity.link", "sessions.revoke"}
-	return c.JSON(fiber.Map{
-		"contract": "moh-identity-sync", "version": "1.1", "application": s.cfg.Audience,
-		"accountIdFormat": "uuid", "maxPageSize": users.MaxIdentitySyncPage, "capabilities": capabilities,
-	})
+// unavailable reports a database failure as temporary (503 with Retry-After), as CLIMS always has,
+// so the dashboard retries. The details stay in CLIMS's log.
+func unavailable(op string, err error) error {
+	slog.Error("identity sync: "+op, "err", err)
+	return fmt.Errorf("%w: %s", adapter.ErrUnavailable, op)
 }
 
-var pageLimitPattern = regexp.MustCompile(`^[0-9]{1,3}$`)
-
-type syncLink struct {
-	Issuer  string `json:"issuer"`
-	Subject string `json:"subject"`
-}
-
-type syncAccount struct {
-	ID    string    `json:"id"`
-	Email string    `json:"email"`
-	Link  *syncLink `json:"link"`
-}
-
-func (s *identitySync) listAccounts(c fiber.Ctx) error {
-	var cursor *uuid.UUID
-	if raw := c.Query("after"); raw != "" {
-		id, err := uuid.Parse(raw)
-		if err != nil || id == uuid.Nil || id.String() != raw {
-			return syncError(c, fiber.StatusBadRequest, "invalid_request")
+// ListEligibleAccounts implements adapter.Store. The cursor is the last account ID of the previous
+// page, a canonical lowercase UUID.
+func (s *identitySync) ListEligibleAccounts(ctx context.Context, cursor string, limit int) (identitysync.AccountPage, error) {
+	var after *uuid.UUID
+	if cursor != "" {
+		id, err := uuid.Parse(cursor)
+		if err != nil || id == uuid.Nil || id.String() != cursor {
+			return identitysync.AccountPage{}, adapter.ErrInvalidCursor
 		}
-		cursor = &id
+		after = &id
 	}
-	limit := users.MaxIdentitySyncPage
-	if raw, present := c.Queries()["limit"]; present {
-		n, err := strconv.Atoi(raw)
-		if !pageLimitPattern.MatchString(raw) || err != nil || n < 1 || n > users.MaxIdentitySyncPage {
-			return syncError(c, fiber.StatusBadRequest, "invalid_request")
-		}
-		limit = n
-	}
-	rows, more, err := s.repo.ListIdentitySyncAccounts(c.Context(), s.cfg.Issuer, cursor, limit)
+	rows, more, err := s.repo.ListIdentitySyncAccounts(ctx, s.cfg.Issuer, after, limit)
 	if err != nil {
-		return syncError(c, fiber.StatusServiceUnavailable, "unavailable")
+		return identitysync.AccountPage{}, unavailable("list accounts", err)
 	}
-	accounts := make([]syncAccount, 0, len(rows))
+	page := identitysync.AccountPage{Accounts: make([]identitysync.Account, 0, len(rows))}
 	for _, row := range rows {
-		account := syncAccount{ID: row.ID.String(), Email: row.Email}
+		account := identitysync.Account{ID: row.ID.String(), Email: row.Email}
 		if row.LinkSubject != nil {
-			account.Link = &syncLink{Issuer: s.cfg.Issuer, Subject: *row.LinkSubject}
+			account.Link = identitysync.Identity{Issuer: s.cfg.Issuer, Subject: *row.LinkSubject}
 		}
-		accounts = append(accounts, account)
+		page.Accounts = append(page.Accounts, account)
 	}
-	next := ""
-	if more && len(accounts) > 0 {
-		next = accounts[len(accounts)-1].ID
+	if more && len(page.Accounts) > 0 {
+		page.NextCursor = page.Accounts[len(page.Accounts)-1].ID
 	}
-	return c.JSON(fiber.Map{"accounts": accounts, "nextCursor": next})
+	return page, nil
 }
 
-// identityBody decodes {"issuer","subject"} and accepts only the configured issuer and a subject of
-// 1-255 characters without surrounding spaces.
-func (s *identitySync) identityBody(c fiber.Ctx) (syncLink, bool) {
-	var body syncLink
-	raw := c.Body()
-	if len(raw) > maxIdentitySyncBody {
-		return body, false
+// LinkIdentity implements adapter.Store. The adapter has already checked that accountID is a
+// canonical UUID and that the identity is for the configured issuer.
+func (s *identitySync) LinkIdentity(ctx context.Context, accountID string, identity identitysync.Identity) error {
+	id, err := uuid.Parse(accountID)
+	if err != nil {
+		return identitysync.ErrAccountNotFound
 	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&body) != nil || decoder.Decode(&struct{}{}) != io.EOF {
-		return body, false
-	}
-	subject := strings.TrimSpace(body.Subject)
-	return body, body.Issuer == s.cfg.Issuer && subject != "" && subject == body.Subject && len(subject) <= 255
-}
-
-func (s *identitySync) link(c fiber.Ctx) error {
-	body, valid := s.identityBody(c)
-	if !valid {
-		return syncError(c, fiber.StatusBadRequest, "invalid_request")
-	}
-	// CLIMS account IDs are canonical lowercase UUIDs. Any other ID names no account: 404.
-	raw := c.Params("id")
-	id, err := uuid.Parse(raw)
-	if err != nil || id == uuid.Nil || id.String() != raw {
-		return syncError(c, fiber.StatusNotFound, "account_ineligible")
-	}
-	err = s.repo.LinkOIDCIdentity(c.Context(), id, s.cfg.Issuer, body.Subject)
-	switch {
+	switch err := s.repo.LinkOIDCIdentity(ctx, id, identity.Issuer, identity.Subject); {
 	case err == nil:
-		return c.SendStatus(fiber.StatusNoContent)
+		return nil
 	case errors.Is(err, users.ErrIdentityAccountIneligible):
-		return syncError(c, fiber.StatusNotFound, "account_ineligible")
+		return identitysync.ErrAccountNotFound
 	case errors.Is(err, users.ErrIdentityLinkConflict):
-		return syncError(c, fiber.StatusConflict, "link_conflict")
+		return identitysync.ErrLinkConflict
 	default:
-		return syncError(c, fiber.StatusServiceUnavailable, "unavailable")
+		return unavailable("link identity", err)
 	}
 }
 
-// revokeSessions ends every CLIMS session of the linked account. Each authenticated request checks
+// RevokeSessions implements adapter.Store: it ends every CLIMS session of the linked account and
+// records the revocation time (users.Repository.RevokeOIDCSessions). Each authenticated request checks
 // its session in the database, so access tokens stop working at once and refresh tokens are refused.
-func (s *identitySync) revokeSessions(c fiber.Ctx) error {
-	body, valid := s.identityBody(c)
-	if !valid {
-		return syncError(c, fiber.StatusBadRequest, "invalid_request")
+func (s *identitySync) RevokeSessions(ctx context.Context, identity identitysync.Identity) error {
+	if _, err := s.repo.RevokeOIDCSessions(ctx, identity.Issuer, identity.Subject); err != nil {
+		return unavailable("revoke sessions", err)
 	}
-	if _, err := s.repo.RevokeOIDCSessions(c.Context(), s.cfg.Issuer, body.Subject); err != nil {
-		return syncError(c, fiber.StatusServiceUnavailable, "unavailable")
-	}
-	return c.SendStatus(fiber.StatusNoContent)
+	return nil
 }
 
-// probeCreate starts a real CLIMS session for the linked account, when the portal callback would
-// sign it in (active, with a role), and returns its access token. Test environments only.
-func (s *identitySync) probeCreate(c fiber.Ctx) error {
-	body, valid := s.identityBody(c)
-	if !valid {
-		return syncError(c, fiber.StatusBadRequest, "invalid_request")
-	}
-	user, err := s.repo.FindByOIDCIdentity(c.Context(), s.cfg.Issuer, body.Subject)
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		return syncError(c, fiber.StatusNotFound, "account_ineligible")
-	case err != nil:
-		return syncError(c, fiber.StatusServiceUnavailable, "unavailable")
-	case !signInEligible(user):
-		return syncError(c, fiber.StatusNotFound, "account_ineligible")
-	}
-	// The callback's own session path, with "now" in place of an ID token's iat.
-	session, err := s.repo.CreateOIDCSession(c.Context(), s.cfg.Issuer, body.Subject, nil, "identity-sync test probe", c.IP(), "")
+// CreateTestSession implements adapter.SessionProbe. It starts a real CLIMS session for the linked
+// account through the portal callback's own session path (CreateOIDCSession, with "now" in place of
+// an ID token's iat), so only an account the callback would sign in (active, with a role) gets one.
+func (s *identitySync) CreateTestSession(ctx context.Context, identity identitysync.Identity) (string, error) {
+	ip, _ := ctx.Value(clientIPKey{}).(string)
+	session, err := s.repo.CreateOIDCSession(ctx, identity.Issuer, identity.Subject, nil, "identity-sync test probe", ip, "")
 	switch {
 	case errors.Is(err, users.ErrIdentityAccountIneligible), errors.Is(err, users.ErrSignInRevoked):
-		return syncError(c, fiber.StatusNotFound, "account_ineligible")
+		return "", identitysync.ErrAccountNotFound
 	case err != nil:
-		return syncError(c, fiber.StatusServiceUnavailable, "unavailable")
+		return "", unavailable("create test session", err)
 	}
 	tokens, err := signTokens(s.cfg.JWTSecret, session)
 	if err != nil {
-		return syncError(c, fiber.StatusServiceUnavailable, "unavailable")
+		return "", unavailable("sign test session", err)
 	}
-	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"sessionToken": tokens["token"]})
+	token, _ := tokens["token"].(string)
+	return token, nil
 }
 
-// probeCheck answers 200 while the probe's session would still authorize a CLIMS request, applying
-// the same checks as the JWT middleware and users.ActiveUser, and 401 once it is revoked or expired.
-// A missing, empty or repeated X-Test-Session header is 400.
-func (s *identitySync) probeCheck(c fiber.Ctx) error {
-	// Exactly one non-empty X-Test-Session header; anything else is a malformed request.
-	values := c.Request().Header.PeekAll(testSessionHeader)
-	if len(values) != 1 || len(values[0]) == 0 {
-		return syncError(c, fiber.StatusBadRequest, "invalid_request")
-	}
+// CheckTestSession implements adapter.SessionProbe. It reports whether the probe's session would still
+// authorize a CLIMS request, applying the checks of middleware.NewJWTMiddleware and users.ActiveUser:
+// an HS256 token with an expiry that names a nonzero user and session UUID, an active account, and a
+// live session.
+func (s *identitySync) CheckTestSession(ctx context.Context, token string) (bool, error) {
 	claims := jwt.MapClaims{}
-	_, err := jwt.ParseWithClaims(string(values[0]), claims, func(*jwt.Token) (any, error) {
+	_, err := jwt.ParseWithClaims(token, claims, func(*jwt.Token) (any, error) {
 		return []byte(s.cfg.JWTSecret), nil
 	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithExpirationRequired())
 	if err != nil {
-		return syncError(c, fiber.StatusUnauthorized, "")
+		return false, nil
 	}
 	subject, _ := claims.GetSubject()
-	sessionID, _ := claims["sid"].(string)
-	if uuid.Validate(subject) != nil || uuid.Validate(sessionID) != nil {
-		return syncError(c, fiber.StatusUnauthorized, "")
+	rawSession, _ := claims["sid"].(string)
+	userID, err := request.ParseUUID(subject)
+	if err != nil {
+		return false, nil
 	}
-	user, err := s.repo.GetUserByID(c.Context(), subject)
+	sessionID, err := request.ParseUUID(rawSession)
+	if err != nil {
+		return false, nil
+	}
+	user, err := s.repo.GetUserByID(ctx, userID)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		return syncError(c, fiber.StatusUnauthorized, "")
+		return false, nil
 	case err != nil:
-		return syncError(c, fiber.StatusServiceUnavailable, "unavailable")
+		return false, unavailable("load test session account", err)
 	case user.Status != "active":
-		return syncError(c, fiber.StatusUnauthorized, "")
+		return false, nil
 	}
-	active, err := s.repo.SessionActive(c.Context(), subject, sessionID)
-	switch {
-	case err != nil:
-		return syncError(c, fiber.StatusServiceUnavailable, "unavailable")
-	case !active:
-		return syncError(c, fiber.StatusUnauthorized, "")
+	active, err := s.repo.SessionActive(ctx, userID, sessionID)
+	if err != nil {
+		return false, unavailable("check test session", err)
 	}
-	return c.SendStatus(fiber.StatusOK)
+	return active, nil
 }
